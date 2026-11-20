@@ -36,6 +36,7 @@
 #include "performance/trace_cull.h"
 #include "performance/smodel_light.h"
 #include "performance/smodel_lod.h"
+#include "performance/zone_vis.h"
 #include "performance/smodel_path.h"
 #include "performance/gpu_sync.h"
 #include "core/session_report.h"
@@ -153,6 +154,7 @@ DWORD WINAPI patch_watcher_thread(LPVOID) {
             patches::trace_cull_tick();          // inline-model trace bounds test: the 10 s line
             patches::smodel_light_tick();        // DIAGNOSTIC: static-model surfaces relit, the 10 s line
             patches::smodel_lod_tick();          // detail clusters culled at their distance, the 10 s line
+            patches::zone_vis_tick();            // static models hidden from the eye's zone (maps/mp/<map>.zvis), the 10 s line
             patches::smodel_path_tick();         // DIAGNOSTIC: static-model surfaces on the CPU path
             patches::use_pickup_tick();          // cod1x_use_pickup
             patches::ini_lock_tick();            // r_fullscreen read-only, r_displayRefresh at max
@@ -263,6 +265,7 @@ extern "C" BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved)
             patches::trace_cull_install();       // CM_BoxTrace: bounds test before an inline model's leaf trace
             patches::smodel_light_install();     // DIAGNOSTIC: count the static-model surface lighting (0x513ded)
             patches::smodel_lod_install();       // <map>_dtNNN detail clusters: distance cull under r_lodscale 0 (0x513d1f)
+            patches::zone_vis_install();         // static-model add 0x5055b0: models the eye's zone cannot see are not drawn
             patches::smodel_path_install();      // DIAGNOSTIC: rb_surfaceTable[11] (RB_SurfaceStaticModel) wrapped
             patches::bone_probe_install();      // DEV DIAGNOSTIC: drawn bone positions (2026-09-29)
 

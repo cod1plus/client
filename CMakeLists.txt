@@ -65,6 +65,7 @@ set(COD1RELOADED_SOURCES
     src/performance/smodel_light.cpp
     src/performance/bench.cpp
     src/performance/smodel_lod.cpp
+    src/performance/zone_vis.cpp
     src/performance/smodel_path.cpp
     src/performance/stall_trace.cpp
     src/performance/gpu_sync.cpp

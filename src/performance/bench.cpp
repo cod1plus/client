@@ -1,6 +1,7 @@
 // bench.cpp - see bench.h
 #include "performance/bench.h"
 #include "performance/smodel_lod.h"
+#include "performance/zone_vis.h"
 #include "performance/smodel_path.h"
 #include "core/logger.h"
 
@@ -378,6 +379,7 @@ void bench_frame_begin(long long qpc) {
     if ((uintptr_t)GetModuleHandleA(NULL) != 0x400000) return;
     ensure_hooks();
     smodel_lod_frame();
+    zone_vis_frame();
     smodel_path_frame();
     if (!g_release) return;
     const double raw = ms(qpc - g_release), scene = ms(g_scene), end = ms(g_end);
