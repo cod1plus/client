@@ -25,11 +25,14 @@ namespace patches {
 //   - forcing snaps/rate (userinfo) makes the client actually REQUEST 40 (a lifted cap
 //     alone does nothing if the client keeps requesting 20).
 
-// snaps max clamp in SV_UserinfoChanged: "cmp ecx,0x1e" / "mov ecx,0x1e" -> 0x28 (40).
-// Both the compare and the assignment must move together.
+// snaps max clamp in SV_UserinfoChanged: "cmp ecx,0x1e" (83 f9 1e, imm8 sign-extended) /
+// "mov ecx,0x1e" (b9 1e 00 00 00, low byte of the imm32) -> 0x7d (125; 0x28 = 40 up to
+// 1.6.19). Both the compare and the assignment must move together. The Linux server's
+// copy of this clamp is patched by cod1plus.so (g_snaps_cap, 0x808c6bf / 0x808c6c5).
 constexpr uintptr_t CODMP_SNAPS_CAP_CMP_VA  = 0x459266; // imm of "cmp ecx,0x1e"
 constexpr uintptr_t CODMP_SNAPS_CAP_MOV_VA  = 0x45926a; // imm of "mov ecx,0x1e"
 constexpr uint8_t   CODMP_SNAPS_CAP_OLD     = 0x1e;     // 30
+constexpr uint8_t   CODMP_SNAPS_CAP_NEW     = 0x7d;     // 125 = 8 ms snapshots
 
 // cl_maxpackets upper clamp in CL_WritePacket: "cmp eax,0x64" -> 0x7d (125).
 constexpr uintptr_t CODMP_MAXPACKETS_CAP_VA = 0x40c51d; // imm of "cmp eax,0x64"
