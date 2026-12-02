@@ -98,17 +98,21 @@ bool apply_competitive_caps() {
     // competitive_force_cvars(), which only runs once the cvar system is up. Byte-patches
     // below are safe at attach (they poke already-mapped static code in CoDMP.exe).
 
-    // Lift the caps unconditionally: this only RAISES the ceiling (snaps 30->40,
+    // Lift the caps unconditionally: this only RAISES the ceiling (snaps 30->125,
     // cl_maxpackets 100->125). It forces nothing by itself - the client still runs its
     // configured value until a server spec locks it. Same as cod2x's cgame_patch.
-    const uint8_t snaps_new = 0x28; // 40 -- patch BOTH the compare and the assignment
+    // snaps 125 = 8 ms, the 125-tick server (1000/125 is exact; 128 would give
+    // snapshotMsec 7 = 142.9 Hz). 0x7d stays positive in the sign-extended
+    // "cmp ecx,imm8". Above the server's sv_fps it changes nothing: a server never
+    // sends more snapshots than it runs frames.
+    const uint8_t snaps_new = CODMP_SNAPS_CAP_NEW; // patch BOTH the compare and the assignment
     bool ok = true;
     ok &= poke_verify(CODMP_SNAPS_CAP_CMP_VA, CODMP_SNAPS_CAP_OLD, snaps_new, "snaps cap cmp");
     ok &= poke_verify(CODMP_SNAPS_CAP_MOV_VA, CODMP_SNAPS_CAP_OLD, snaps_new, "snaps cap mov");
     ok &= poke_verify(CODMP_MAXPACKETS_CAP_VA, CODMP_MAXPACKETS_OLD, 0x7d, "cl_maxpackets cap");
 
-    logger::logf("  competitive: caps %s (snaps->40, cl_maxpackets->125)",
-                 ok ? "applied" : "PARTIAL");
+    logger::logf("  competitive: caps %s (snaps->%d, cl_maxpackets->125)",
+                 ok ? "applied" : "PARTIAL", (int)snaps_new);
     return ok;
 }
 
