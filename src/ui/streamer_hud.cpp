@@ -299,6 +299,8 @@ struct Feed {
     char clock_kind = 0;      // 'r' round, 's' strat, 'b' bomb, 0 none
     int  clock_tenths = 0;
     int  round = -1, rounds = 0;            // N field: round number, rounds in the match
+    int  ot = 0, ot_base = 0;               // ... overtime number (0 = regulation), rounds before it:
+                                            // in overtime round/rounds/hist are the overtime's own
     bool replay = false;                    // P field: a killcam is replaying the past
     ReplayInfo rp;                          // ... and what it replays (newer PAMs)
     bool mapover = false;                   // Z field: the map is over (winning screen)
@@ -583,7 +585,7 @@ void parse_feed(const char* raw) {
                 if (c1 == 'r' || c1 == 's' || c1 == 'b') { f.clock_kind = c1; f.clock_tenths = atoi(tok.c_str() + 2); }
                 break;
             case 'N':
-                if (c1 && c1 != '-') sscanf(tok.c_str() + 1, "%d.%d", &f.round, &f.rounds);
+                if (c1 && c1 != '-') sscanf(tok.c_str() + 1, "%d.%d.%d.%d", &f.round, &f.rounds, &f.ot, &f.ot_base);
                 break;
             case 'P':
                 f.replay = c1 == '1';
@@ -701,7 +703,7 @@ void parse_feed(const char* raw) {
         // a new match (or map): the per-player weapon tallies of the winning screen start again
         {
             const std::string map = g_io->cvar("mapname");
-            if (map != g_tally_map || (f.round == 1 && f.hist.empty() && g_feed.round > 1)) {
+            if (map != g_tally_map || (f.round == 1 && f.hist.empty() && f.ot_base == 0 && g_feed.round > 1)) {
                 g_tally_map = map;
                 g_tally.clear();
             }

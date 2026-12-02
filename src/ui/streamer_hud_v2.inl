@@ -194,6 +194,11 @@ void clock_text(int tenths, bool bomb, char* out, int n) {
 // ------------------------------------------------------------------ round history
 // one cell per round of the match: winner colour + how; halftime gap; the round being played
 // outlined. Returns the bottom.
+// the match's round number: overtime rounds come after the ones played before that overtime
+int abs_round() { return g_feed.round > 0 ? g_feed.ot_base + g_feed.round : g_feed.round; }
+
+// in overtime the strip shows that overtime only (its own rounds, numbered in the match):
+// bounded, as readable after 50 overtime rounds as after 2
 float draw_history_strip(float x, float y, float W, float H, bool numbers) {
     const int played = (int)g_feed.hist.size();
     int total = g_feed.rounds > 0 ? g_feed.rounds : played + 1;
@@ -220,13 +225,13 @@ float draw_history_strip(float x, float y, float W, float H, bool numbers) {
             if (i == now) {
                 ui_aa_stroke_rect(xx, y, bw, H, 0, std::max(1.0f, 1 * S), COL_TEXT);
                 char r[8];
-                snprintf(r, sizeof(r), "%d", i + 1);
+                snprintf(r, sizeof(r), "%d", g_feed.ot_base + i + 1);
                 vt(xx + bw / 2, y + H / 2, F_DISP, std::min(13.0f, H / S * 0.45f), COL_TEXT, r, 0);
             }
         }
         if (numbers && i != now) {
             char r[8];
-            snprintf(r, sizeof(r), "%d", i + 1);
+            snprintf(r, sizeof(r), "%d", g_feed.ot_base + i + 1);
             vt(xx + 4 * S, y + 8 * S, F_BOLD, 9.5f, with_alpha(COL_TEXT, 0.4f), r);
         }
         xx += bw + gap;
@@ -362,9 +367,10 @@ float draw_scorebug(float vw) {
     }
     {
         char b[48] = "";
-        if (over && g_feed.round > 0) snprintf(b, sizeof(b), "NEXT \xC2\xB7 ROUND %d", g_feed.round + 1);
+        if (over && g_feed.round > 0) snprintf(b, sizeof(b), "NEXT \xC2\xB7 ROUND %d", abs_round() + 1);
+        else if (g_feed.round > 0 && g_feed.ot > 0) snprintf(b, sizeof(b), "OT%d \xC2\xB7 ROUND %d / %d", g_feed.ot, g_feed.round, g_feed.rounds);
         else if (g_feed.round > 0 && g_feed.rounds > 1) snprintf(b, sizeof(b), "ROUND %d / %d", g_feed.round, g_feed.rounds);
-        else if (g_feed.round > 0) snprintf(b, sizeof(b), "ROUND %d", g_feed.round);
+        else if (g_feed.round > 0) snprintf(b, sizeof(b), "ROUND %d", abs_round());
         if (b[0]) vt(cx, top + 77 * S, F_BODY, 12, COL_MUTED, b, 0, 3.5f);
     }
     float y = top + h + 6 * S;
@@ -692,7 +698,7 @@ void draw_result(float vw, float vh) {
     const float by = 168 * S + rise;
     const char* why = r.reason == 'e' ? "ELIMINATION" : r.reason == 'b' ? "BOMB EXPLODED" : r.reason == 'd' ? "BOMB DEFUSED" : "TIME RAN OUT";
     char head[64];
-    if (g_feed.round > 0) snprintf(head, sizeof(head), "ROUND %d \xC2\xB7 %s", g_feed.round, why);
+    if (g_feed.round > 0) snprintf(head, sizeof(head), "ROUND %d \xC2\xB7 %s", abs_round(), why);
     else snprintf(head, sizeof(head), "%s", why);
     {
         const float hw = vt_w(F_BOLD, 16, head, 8);
@@ -824,9 +830,9 @@ void draw_replay(float vw, float vh) {
         vt(tx + 34 * S, cy, F_BLACK, 26, COL_DEEP, "KILL REPLAY", -1, 5);
         char info[128];
         if (att >= 0) {
-            if (g_feed.round > 0) snprintf(info, sizeof(info), "ROUND %d \xC2\xB7 POV %s \xC2\xB7 %d KILL%s", g_feed.round, upper(clean(g_slot[att].name.c_str())).c_str(), (int)marks.size(), marks.size() == 1 ? "" : "S");
+            if (g_feed.round > 0) snprintf(info, sizeof(info), "ROUND %d \xC2\xB7 POV %s \xC2\xB7 %d KILL%s", abs_round(), upper(clean(g_slot[att].name.c_str())).c_str(), (int)marks.size(), marks.size() == 1 ? "" : "S");
             else snprintf(info, sizeof(info), "POV %s \xC2\xB7 %d KILL%s", upper(clean(g_slot[att].name.c_str())).c_str(), (int)marks.size(), marks.size() == 1 ? "" : "S");
-        } else if (g_feed.round > 0) snprintf(info, sizeof(info), "ROUND %d", g_feed.round);
+        } else if (g_feed.round > 0) snprintf(info, sizeof(info), "ROUND %d", abs_round());
         else info[0] = 0;
         vt(tx + tw + 22 * S, cy, F_BOLD, 15, COL_MUTED, info, -1, 4);
         // score, right
@@ -945,8 +951,9 @@ void draw_overview(float vw, float vh) {
         clock_text(clock_tenths_now(), g_feed.clock_kind == 'b', t, sizeof(t));
         vt(ccx, y + 64 * S, F_BLACK, 46, g_feed.clock_kind == 'b' ? COL_DANGER : COL_TEXT, t, 0, 1);
         char r[48] = "";
-        if (g_feed.round > 0 && g_feed.rounds > 1) snprintf(r, sizeof(r), "ROUND %d / %d \xC2\xB7 MR%d", g_feed.round, g_feed.rounds, g_feed.rounds / 2);
-        else if (g_feed.round > 0) snprintf(r, sizeof(r), "ROUND %d", g_feed.round);
+        if (g_feed.round > 0 && g_feed.ot > 0) snprintf(r, sizeof(r), "OVERTIME %d \xC2\xB7 ROUND %d / %d", g_feed.ot, g_feed.round, g_feed.rounds);
+        else if (g_feed.round > 0 && g_feed.rounds > 1) snprintf(r, sizeof(r), "ROUND %d / %d \xC2\xB7 MR%d", g_feed.round, g_feed.rounds, g_feed.rounds / 2);
+        else if (g_feed.round > 0) snprintf(r, sizeof(r), "ROUND %d", abs_round());
         vt(ccx, y + 98 * S, F_BODY, 13, COL_MUTED, r, 0, 3.5f);
     }
     y += hh + 14 * S;
@@ -1119,7 +1126,7 @@ void draw_winner(float vw, float vh) {
         ui_rect(xx, hy + 8 * S, cw, 24 * S, with_alpha(wc, t));
         vt(xx + cw / 2, hy + 20 * S, F_BOLD, 14, COL_DEEP, "MAP WINNER", 0, 5);
         char sub[64];
-        snprintf(sub, sizeof(sub), "%s \xC2\xB7 %d ROUNDS", wside >= 0 ? team_word(wteam) : "", (int)g_feed.hist.size());
+        snprintf(sub, sizeof(sub), "%s \xC2\xB7 %d ROUNDS", wside >= 0 ? team_word(wteam) : "", g_feed.ot_base + (int)g_feed.hist.size());
         vt(xx + cw + 12 * S, hy + 20 * S, F_BOLD, 14, COL_MUTED, sub, -1, 5);
         vt(xx, hy + 96 * S, F_STEN, 150, with_alpha(wc, t), wname.c_str(), -1, 8);
         vt(xx, hy + 168 * S, F_DISP, 34, with_alpha(COL_TEXT, t), ("WINS " + map_label()).c_str(), -1, 16);
@@ -1433,7 +1440,7 @@ void draw_intro(float vw, float vh) {
     if (age > 1.8f) return;
     const float a = std::min(1.0f, age / 0.15f) * (age > 1.4f ? 1 - (age - 1.4f) / 0.4f : 1.0f);
     char t[32];
-    if (g_feed.round > 0) snprintf(t, sizeof(t), "ROUND %d", g_feed.round);
+    if (g_feed.round > 0) snprintf(t, sizeof(t), "ROUND %d", abs_round());
     else snprintf(t, sizeof(t), "LIVE");
     const float cy = vh * 0.32f;
     const float ww = vt_w(F_BLACK, 64, t, 8) + 120 * S, hh = 124 * S;
