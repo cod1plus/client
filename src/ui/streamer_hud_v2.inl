@@ -913,7 +913,8 @@ void draw_replay(float vw, float vh) {
 // ------------------------------------------------------------------ TAB
 void draw_overview(float vw, float vh) {
     if (strcmp(g_io->cvar("ui_streamersystem_tab"), "1") != 0) return;
-    ui_rect(0, 0, vw, vh, with_alpha(COL_DEEP, 0.8f));
+    // dark enough that the game behind (or a busy map) never shows through the table (was 0.8)
+    ui_rect(0, 0, vw, vh, with_alpha(COL_DEEP, 0.93f));
     const float pw = 1460 * S, x = vw / 2 - pw / 2;
     float y = 56 * S;
     // header
@@ -949,6 +950,16 @@ void draw_overview(float vw, float vh) {
         vt(ccx, y + 98 * S, F_BODY, 13, COL_MUTED, r, 0, 3.5f);
     }
     y += hh + 14 * S;
+    {   // one dark panel under everything below the header (round history + both tables, gaps
+        // included): nothing of the game shows between the rows. Same layout as drawn below.
+        const bool strip = !g_feed.hist.empty() || g_feed.rounds > 0;
+        float h = strip ? 38 * S + 14 * S : 0;
+        for (int side = 0; side < 2; ++side) {
+            h += 37 * S + 11 * S;
+            for (int i = 0; i < 5; ++i) if (g_slot[side * 5 + i].present) h += 54 * S + 3 * S;
+        }
+        ui_rect(x, y - 8 * S, pw, h + 8 * S, with_alpha(COL_DEEP, 0.96f));
+    }
     if (!g_feed.hist.empty() || g_feed.rounds > 0) y = draw_history_strip(x, y, pw, 38 * S, true) + 14 * S;
 
     // the two teams
@@ -958,7 +969,7 @@ void draw_overview(float vw, float vh) {
     for (int side = 0; side < 2; ++side) {
         const int team = g_team_side[side];
         const DWORD tc = team_col(team);
-        ui_rect(x, y, pw, 34 * S, with_alpha(COL_DEEP, 0.85f));
+        ui_rect(x, y, pw, 34 * S, with_alpha(COL_DEEP, 0.97f));
         ui_rect(x, y + 32 * S, pw, 2 * S, tc);
         std::string title = team_label(side);
         if (title != team_word(team)) title += std::string(" \xC2\xB7 ") + team_word(team);
@@ -979,8 +990,10 @@ void draw_overview(float vw, float vh) {
             const FeedPlayer& f = g_feed.p[k];
             const bool followed = s.followed || g_feed.cam == k;
             const float prev_alpha = ui_alpha_get();
+            // the row's own background stays opaque, dead or not: only its content dims
+            ui_rect(x, y, pw, rowh, with_alpha(COL_INK, 0.97f));
+            if (followed) ui_rect(x, y, pw, rowh, with_alpha(COL_TEXT, 0.12f));
             if (!s.alive) ui_alpha(prev_alpha * 0.6f);
-            ui_rect(x, y, pw, rowh, followed ? with_alpha(COL_TEXT, 0.12f) : with_alpha(COL_INK, 0.86f));
             ui_rect(x, y, 4 * S, rowh, s.alive ? tc : COL_DIMKEY);
             const float cy = y + rowh / 2;
             char key[4];
