@@ -54,6 +54,7 @@
 #include "features/avatar_overlay.h"
 #include "ui/gl_overlay.h"
 #include "ui/menu_hooks.h"
+#include "ui/ui_menu_limit.h"
 #include "features/engine_2d.h"
 #include "features/discord_rpc.h"
 #include "features/settings_menu.h"
@@ -271,6 +272,7 @@ extern "C" BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved)
 
             // UDP packets and silences per direction -> bilan line + one line per gap (999 diagnosis)
             patches::net_diag_start();
+            patches::ui_menu_limit_install();   // the UI's 64 menus -> 256 (hooks LoadLibraryA before the UI loads)
 
             // raw mouse input: hook GetCursorPos now, stays idle until m_rinput 1
             patches::rinput_start();

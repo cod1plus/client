@@ -105,6 +105,7 @@ set(COD1RELOADED_SOURCES
     src/ui/modern_menu.cpp
     src/ui/home_menu.cpp
     src/ui/menu_hooks.cpp
+    src/ui/ui_menu_limit.cpp
     src/ui/player_preview.cpp
     src/ui/streamer_hud.cpp
     src/ui/game_image.cpp
