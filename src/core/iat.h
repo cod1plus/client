@@ -17,6 +17,19 @@ void* iat_hook_ordinal(const char* dll, WORD ordinal, void* new_fn);
 // or null when the EXE does not import it by name. Never writes.
 void* iat_peek(const char* dll, const char* func);
 
+// Steam's CoDMP.exe (what Siliconium runs on a Mac) is packed with PECompact 2: its
+// import directory lists 4 kernel32 functions and the stub fills the real IAT itself,
+// partly AFTER loading us. Once unpacked it is the same 1.5 image as the retail exe, so
+// a few slots are known by address (SwapBuffers, WSOCK32 #17/#20). This queues a hook on
+// such a slot; iat_packed_tick() installs it once the slot holds exactly the export
+// (GetProcAddress) - or a hook of ours already installed there - and never writes
+// otherwise. orig_out is set before the slot is swapped. False = not a known slot.
+bool iat_hook_packed(const char* dll, const char* func, WORD ordinal, void* new_fn,
+                     void** orig_out, const char* what);
+
+// Watcher thread, ~1/s: installs the queued hooks whose slot is ready (60 s at most).
+void iat_packed_tick();
+
 }  // namespace patches
 
 #endif

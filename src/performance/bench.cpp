@@ -56,6 +56,7 @@ inline double ms(LONGLONG t) { return 1000.0 * (double)t / (double)g_freq; }
 // ---------------------------------------------------------------- per-frame accumulation (main thread)
 LONGLONG g_release = 0;
 LONGLONG g_scene = 0, g_end = 0, g_draw = 0;
+double   g_last_raw = -1, g_last_scene = 0, g_last_end = 0, g_last_present = 0;   // stall_trace
 long g_draws = 0, g_indices = 0;
 bool g_world_seen = false;
 DrawElements_t g_real_draw = nullptr;
@@ -361,6 +362,12 @@ void bench_step(double work, double raw, double scene, double end, double presen
 
 }  // namespace
 
+bool bench_last_frame(double* work, double* scene, double* backend, double* present) {
+    if (g_last_raw < 0) return false;
+    *work = g_last_raw; *scene = g_last_scene; *backend = g_last_end; *present = g_last_present;
+    return true;
+}
+
 void bench_frame_end(long long qpc) {
     g_release = qpc;
     cod1x_swap_ticks = 0;
@@ -383,6 +390,7 @@ void bench_frame_begin(long long qpc) {
     const double raw = ms(qpc - g_release), scene = ms(g_scene), end = ms(g_end);
     const double present = ms(cod1x_swap_ticks), fence = ms(cod1x_fence_ticks);
     const double work = raw - present - fence;
+    g_last_raw = raw; g_last_scene = scene; g_last_end = end; g_last_present = present;
     if (g_world_seen && raw < 250.0 && raw > 0.05) {   // a map load / alt-tab is not a frame, a limiter re-loop not one either
         g_win.work.push_back((float)work);
         g_win.raw += raw; g_win.scene += scene; g_win.end += end; g_win.present += present; g_win.fence += fence;

@@ -2,6 +2,9 @@
 #include "performance/stall_trace.h"
 #include "core/hook_prof.h"
 #include "performance/gpu_sync.h"
+#include "performance/bench.h"
+#include "core/platform.h"
+#include "core/wndhub.h"
 #include "performance/smodel_fast.h"
 #include "netcode/net_diag.h"
 #include "video/window_patch.h"
@@ -69,6 +72,7 @@ void stall_trace_frame(LONGLONG now, LONGLONG period) {
 
     // window state, tracked every frame so a stall can say how long ago the focus moved
     HWND w = get_game_window();
+    if (!w) w = wndhub_window();      // mac profile: no borderless window_patch to name it
     const bool iconic = w && IsIconic(w);
     const bool fg = w && GetForegroundWindow() == w;
     const bool bg = iconic || !fg;
@@ -90,16 +94,26 @@ void stall_trace_frame(LONGLONG now, LONGLONG period) {
     if (tick - g_min_since > 60000) { g_min_since = tick; g_lines_min = 0; }
     if (++g_lines_min > 40) return;
 
-    const double busy = g_cycles_per_ms > 0 ? dc / g_cycles_per_ms : -1;
+    const double busy = g_cycles_per_ms > 0 && dc > 0 ? dc / g_cycles_per_ms : -1;   // Wine: no thread cycles
+    // what the last finished frame was made of (bench.cpp's timers): a long WORK = the engine / the
+    // driver (backend = draw calls + SwapBuffers, present = SwapBuffers alone); a short one = the
+    // time went in the wait or between frames (the OS did not run us, or the limiter woke late)
+    char make[128] = "";
+    double fw = 0, fs = 0, fb = 0, fp = 0;
+    if (bench_last_frame(&fw, &fs, &fb, &fp))
+        snprintf(make, sizeof(make), " | frame work %.1f ms = scene %.1f + backend %.1f (present %.1f) + rest %.1f",
+                 fw, fs, fb, fp, fw - fs - fb > 0 ? fw - fs - fb : 0.0);
     const double since_focus = g_focus_change ? (now - g_focus_change) * 1000.0 / g_freq.QuadPart : -1;
     char focus[64];
     if (iconic) snprintf(focus, sizeof(focus), "ICONIC");
     else if (!fg) snprintf(focus, sizeof(focus), "BACKGROUND");
     else if (since_focus >= 0 && since_focus < 3000) snprintf(focus, sizeof(focus), "focus back %.0f ms ago", since_focus);
     else snprintf(focus, sizeof(focus), "in front");
-    logger::logf("stall: %.1f ms | thread ran ~%.1f ms of it%s | gpu %.2f ms | scene %ld replacements %.2f ms | "
+    char ran[64] = "";
+    if (busy >= 0) snprintf(ran, sizeof(ran), " | thread ran ~%.1f ms of it%s", busy, busy < ms * 0.7 ? " (PREEMPTED / WAITING)" : "");
+    logger::logf("stall: %.1f ms%s%s | gpu %.2f ms | scene %ld replacements %.2f ms | "
                  "%ld pq recus | %s%s | dll %.2f ms (bone %.2f/%ld lean %.2f/%ld inspect %.2f overlay %.2f rcdraw %.2f/%ld)",
-                 ms, busy, busy >= 0 && busy < ms * 0.7 ? " (PREEMPTED / WAITING)" : "",
+                 ms, make, ran,
                  finish_ms, sc_calls, sc_ms, rx, focus, overlay_visible() ? " | overlay open" : "",
                  pf.total_ms, pf.ms[PROF_BONE], pf.calls[PROF_BONE], pf.ms[PROF_LEAN], pf.calls[PROF_LEAN],
                  pf.ms[PROF_INSPECT], pf.ms[PROF_OVERLAY], pf.ms[PROF_RCDRAW], pf.calls[PROF_RCDRAW]);

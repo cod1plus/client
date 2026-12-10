@@ -1,6 +1,7 @@
 // net_diag.cpp - see net_diag.h
 #include "netcode/net_diag.h"
 #include "core/iat.h"
+#include "core/platform.h"
 #include "core/logger.h"
 #include "performance/frame_limiter.h"
 
@@ -210,6 +211,12 @@ void net_diag_start() {
     QueryPerformanceFrequency(&g_freq);
     g_orig_recvfrom = (recvfrom_t)iat_hook_ordinal("WSOCK32.dll", WSOCK32_ORD_RECVFROM, (void*)hk_recvfrom);
     g_orig_sendto   = (sendto_t)iat_hook_ordinal("WSOCK32.dll", WSOCK32_ORD_SENDTO, (void*)hk_sendto);
+    if (!g_orig_recvfrom && !g_orig_sendto && platform_mac() &&
+        iat_hook_packed("wsock32.dll", nullptr, WSOCK32_ORD_RECVFROM, (void*)hk_recvfrom,
+                        (void**)&g_orig_recvfrom, "net_diag recvfrom") &&
+        iat_hook_packed("wsock32.dll", nullptr, WSOCK32_ORD_SENDTO, (void*)hk_sendto,
+                        (void**)&g_orig_sendto, "net_diag sendto"))
+        return;   // Siliconium's packed Steam exe: hooked now or by iat_packed_tick (net_diag_tick waits for both)
     if (!g_orig_recvfrom || !g_orig_sendto) {
         logger::logf("net_diag: WSOCK32 recvfrom/sendto not in the import table (recv=%p send=%p) - no network figures",
                      (void*)g_orig_recvfrom, (void*)g_orig_sendto);

@@ -22,6 +22,11 @@ namespace patches {
 void bench_frame_begin(long long qpc);   // frame_wait entry: the frame's work ends here (main thread)
 void bench_frame_end(long long qpc);     // the limiter released the next frame: its work starts (main thread)
 
+// The last finished frame's make-up in ms (stall_trace's line): its whole work from release to
+// frame_wait, RenderScene, EndFrame (back end + SwapBuffers) and, inside it, the present. False
+// until a frame was timed.
+bool bench_last_frame(double* work, double* scene, double* backend, double* present);
+
 }  // namespace patches
 
 #endif

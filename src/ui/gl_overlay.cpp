@@ -36,6 +36,7 @@
 #include "ui/hud_editor.h"
 #include "ui/hud_layout.h"
 #include "core/iat.h"
+#include "core/platform.h"
 #include "core/logger.h"
 #include "input/rinput.h"
 #include "video/gamma_fix.h"
@@ -689,6 +690,9 @@ void overlay_start() {
     if (orig) {
         g_orig_swap = (SwapBuffers_t)orig;
         logger::logf("  overlay: SwapBuffers hooked - modern menu on Ctrl+M");
+    } else if (platform_mac() && iat_hook_packed("gdi32.dll", "SwapBuffers", 0, (void*)hk_swapbuffers,
+                                                 (void**)&g_orig_swap, "overlay SwapBuffers (Ctrl+M)")) {
+        // Siliconium runs Steam's PECompact'd CoDMP.exe: installed by iat_packed_tick once the stub filled it
     } else {
         logger::logf("  overlay: SwapBuffers import not found, modern menu OFF");
     }

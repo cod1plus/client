@@ -6,6 +6,7 @@
 
 #include "core/patches.h"
 #include "core/platform.h"
+#include "core/iat.h"
 #include "core/single_instance.h"
 #include "features/pam_install.h"
 #include "features/news.h"
@@ -161,6 +162,7 @@ DWORD WINAPI patch_watcher_thread(LPVOID) {
             patches::platform_tick();            // mac profile: com_maxfps below 250 = Siliconium's cap (one line)
         }
         patches::widescreen_update_stretch();    // drive the stretched-mode vfov ratio (live)
+        patches::iat_packed_tick();              // Steam's packed CoDMP.exe (Siliconium): queued import hooks
         patches::overlay_tick();                 // SwapBuffers hook still running? (diagnostic)
         patches::menu_hooks_tick();              // ui_mp_x86.dll: which engine menu is on top (home screen)
         patches::gamma_fix_tick();               // per-monitor gamma: focus/monitor transitions

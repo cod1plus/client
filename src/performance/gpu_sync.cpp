@@ -251,6 +251,12 @@ void gpu_sync_start() {
     }
     void* orig = iat_hook("gdi32.dll", "SwapBuffers", (void*)hk_swapbuffers);
     if (!orig) {
+        // Siliconium runs Steam's PECompact'd CoDMP.exe: the slot is known by address and filled late
+        if (platform_mac() && iat_hook_packed("gdi32.dll", "SwapBuffers", 0, (void*)hk_swapbuffers,
+                                              (void**)&g_orig_swap, "gpu_sync SwapBuffers (measure only)")) {
+            g_hooked = true;
+            return;
+        }
         logger::logf("gpu_sync: SwapBuffers import not found - off");
         return;
     }
