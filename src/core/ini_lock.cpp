@@ -1,5 +1,6 @@
 // ini_lock.cpp - see ini_lock.h
 #include "core/ini_lock.h"
+#include "core/platform.h"
 #include "core/logger.h"
 #include "performance/frame_limiter.h"
 #include "performance/gpu_sync.h"
@@ -173,6 +174,13 @@ void ini_lock_apply(const char* ini_path) {
                  "(gpu_sync = %s); r_fullscreen / r_displayRefresh left to the engine. DO NOT SHIP", buf);
     return;
 #endif
+    if (platform_mac()) {
+        // Siliconium seeds this file from the release and keeps it in its clone; the display keys
+        // (fullscreen, refresh_rate) are its business on a Mac, and the cadence keys are forced in
+        // memory by the mac profile (platform_apply_profile). Nothing rewritten.
+        logger::logf("ini_lock: mac profile - cod1reloaded.ini not rewritten, r_fullscreen / r_displayRefresh left to Siliconium");
+        return;
+    }
     std::vector<std::string> changes;
     const bool ok = rewrite_ini(ini_path, changes);
     force_values();
@@ -194,7 +202,7 @@ void ini_lock_tick() {
 #ifdef COD1RELOADED_DEV_UNLOCK
     return;   // nothing imposed in a dev unlock build (see ini_lock_apply)
 #endif
-    if (!engine_ready()) return;
+    if (platform_mac() || !engine_ready()) return;
     static DWORD s_last = 0;
     const DWORD now = GetTickCount();
     if (s_last && now - s_last < 1000) return;

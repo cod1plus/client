@@ -56,8 +56,10 @@ void report(const char* tag, DWORD now) {
     }
 
     char gpu[64];
+    const bool present_only = !strcmp(gpu_sync_state(), "present");   // mac profile: the swap timed, no wait
     if (gpu_frames > 0)
-        snprintf(gpu, sizeof(gpu), "GPU %.2f ms (max %.1f)", gpu_avg / 1000.0, gpu_max / 1000.0);
+        snprintf(gpu, sizeof(gpu), "%s %.2f ms (max %.1f)", present_only ? "present" : "GPU",
+                 gpu_avg / 1000.0, gpu_max / 1000.0);
     else
         snprintf(gpu, sizeof(gpu), "GPU sync %s", gpu_sync_state());
 
@@ -85,6 +87,12 @@ void report(const char* tag, DWORD now) {
                      "affichage %.3f ms +-%.3f (p99 %.2f, max %.1f, +25%% %ld)",
                      tag, pf.mean_ms, pf.sd_ms, pf.p99_ms, pf.max_ms, pf.over,
                      pp.mean_ms, pp.sd_ms, pp.p99_ms, pp.max_ms, pp.over);
+    // mac profile: the Wine wait (frame_limiter.cpp) - how late macOS wakes the game thread
+    FrameLimiterMacStats ms;
+    if (frame_limiter_mac_stats(&ms, true) && ms.sleeps > 0)
+        logger::logf("mac %s: attente %ld sommeils, reveil en retard moy %.0f us / max %.0f us, %ld au-dela de la marge "
+                     "(marge %.0f us) | dormi %.0f ms, spin %.0f ms",
+                     tag, ms.sleeps, ms.late_avg_us, ms.late_max_us, ms.over_margin, ms.margin_us, ms.sleep_ms, ms.spin_ms);
     // the scene list's overflow (smodel_fast.h): the engine's per-model sqrt scan, or ours
     char scene[200];
     smodel_fast_report(scene, sizeof(scene), true);

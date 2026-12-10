@@ -100,6 +100,8 @@ set(COD1RELOADED_SOURCES
     src/gameplay/use_pickup.cpp
     src/netcode/antilag.cpp
     src/core/single_instance.cpp
+    src/core/platform.cpp
+    src/core/platform_state.cpp
     src/ui/gl_overlay.cpp
     src/ui/ui_draw.cpp
     src/ui/modern_menu.cpp
@@ -157,6 +159,19 @@ if (COD1RELOADED_NO_RINPUT)
     target_compile_definitions(mss32 PRIVATE COD1RELOADED_NO_RINPUT=1)
     set(COD1RELOADED_OUTPUT_DIR "${CMAKE_SOURCE_DIR}/build/norinput")
     message(STATUS "cod1reloaded: raw input DISABLED at compile time (no GetCursorPos hook)")
+    message(STATUS "cod1reloaded: output -> ${COD1RELOADED_OUTPUT_DIR}")
+endif()
+
+# Mac (Siliconium / Wine). Every build detects Wine at run time and applies the mac profile
+# by itself (core/platform.cpp) - this option only FORCES it, to test the profile on Windows.
+# Its DLL goes to build/mac/ so it never replaces the standard one.
+#     cmake -S . -B build-mac -DCOD1RELOADED_FORCE_MAC_PROFILE=ON ...
+option(COD1RELOADED_FORCE_MAC_PROFILE "Apply the mac (Wine) profile even on Windows (tests)" OFF)
+if (COD1RELOADED_FORCE_MAC_PROFILE)
+    target_compile_definitions(cod1reloaded PRIVATE COD1RELOADED_FORCE_MAC_PROFILE=1)
+    target_compile_definitions(mss32 PRIVATE COD1RELOADED_FORCE_MAC_PROFILE=1)
+    set(COD1RELOADED_OUTPUT_DIR "${COD1RELOADED_OUTPUT_DIR}/mac")
+    message(STATUS "cod1reloaded: mac profile FORCED (tests on Windows)")
     message(STATUS "cod1reloaded: output -> ${COD1RELOADED_OUTPUT_DIR}")
 endif()
 

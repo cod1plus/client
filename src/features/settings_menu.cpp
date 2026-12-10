@@ -17,6 +17,7 @@
 #include "netcode/protocol_patch.h"   // CODMP_CVAR_GET_VA, CODMP_CVAR_COUNT_VA
 #include "netcode/competitive.h"      // CODMP_CVAR_SET_VA
 #include "core/logger.h"
+#include "core/platform.h"           // platform_mac(): Siliconium owns r_displayRefresh
 
 #include <cstdio>
 #include <cstdlib>
@@ -404,7 +405,9 @@ void settings_menu_tick() {
         last_viewmode = config_to_viewmode();
         snprintf(last_aspect, sizeof(last_aspect), "%s", abuf);
         snprintf(last_refresh, sizeof(last_refresh), "%s", g_settings_menu_config.refresh_rate);
-        if (_stricmp(last_refresh, "auto") != 0)
+        // Mac profile: Siliconium writes r_displayRefresh itself at every launch (the
+        // panel's Hz); only an explicit change in the menu touches it there.
+        if (_stricmp(last_refresh, "auto") != 0 && !platform_mac())
             apply_refresh(last_refresh);   // archived seta: holds for every later vid init
         registered = true;
         logger::logf("settings_menu: registered cvars (cod1x_viewmode=%d cod1x_aspect=%s cod1x_refresh=%s)",

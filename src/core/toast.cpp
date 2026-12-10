@@ -1,6 +1,7 @@
 // tray balloon via Shell_NotifyIcon (not ToastNotificationManager: no AppUserModelID/COM needed)
 
 #include "core/toast.h"
+#include "core/platform.h"
 #include "core/logger.h"
 
 #include <shellapi.h>
@@ -58,6 +59,12 @@ bool ensure_hidden_window() {
 }  // namespace
 
 void toast_show(const char* title, const char* body, ToastType type) {
+    if (platform_mac()) {
+        // Mac (Wine): a tray balloon becomes a macOS menu-bar item over the game - the log only
+        logger::logf("toast (mac, not shown): \"%s\" - %s", title ? title : "", body ? body : "");
+        (void)type;
+        return;
+    }
     if (!g_lock_init) {
         InitializeCriticalSection(&g_lock);
         g_lock_init = true;

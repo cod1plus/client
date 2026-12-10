@@ -9,6 +9,7 @@
 // This is also what the original RInput.dll does, for the same reason.
 
 #include "input/rinput.h"
+#include "core/platform.h"
 
 #include "core/iat.h"
 #include "core/logger.h"
@@ -413,6 +414,15 @@ void rinput_tick() {
 
     const int want = cvar_int("m_rinput", 0) > 0 ? 1 : 0;
     if (want != applied) {
+        if (want && platform_mac()) {
+            // Mac (Wine): Siliconium's winemac patches drive the mouse look from the
+            // GetCursorPos / SetCursorPos path the engine uses; raw input through Wine is
+            // a second, untested road. The hook stays a pass-through.
+            logger::logf("rinput: m_rinput 1 refused on a Mac (mac profile) - the engine's mouse path, through Wine's");
+            Cvar_Set("m_rinput", "0");
+            applied = 0;
+            return;
+        }
         if (want) {
             // Refuse to stack on top of an external RInput.dll: both would consume the
             // same movement and the mouse would feel half-speed.

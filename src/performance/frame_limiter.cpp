@@ -58,6 +58,7 @@
 // it after the loop) and finishes the millisecond instead, re-anchoring the cadence.
 
 #include "performance/frame_limiter.h"
+#include "core/platform.h"
 #include "performance/pacing_stats.h"
 #include "performance/stall_trace.h"
 #include "performance/render_clock.h"
@@ -225,8 +226,87 @@ void hr_timer_init() {
                  g_hr_timer ? HR_SPIN_US : 0LL);
 }
 
+// WINE WAIT (mac profile, 2026-12-10). Under Wine, Sleep / NtDelayExecution (not alertable)
+// is a select() with a microsecond timeval in ntdll's unix side - not a clock-interrupt
+// tick as on Windows, and not a wineserver round trip like a waitable timer (the server's
+// poll() counts in whole ms). So the coarse wait asks for the exact remaining time minus a
+// margin, in 100 ns units, and only the margin is spun. The margin follows the wake-ups
+// actually measured on this Mac (macOS timer leeway, Rosetta, load): it grows at once to
+// cover a late wake-up, and comes back down slowly while they stay early. Spinning the
+// whole tail as the Windows Sleep(1) path does (2.5 ms of every 4 ms frame) would hold a
+// performance core at 60 % for nothing - on a MacBook that is heat, then clocks.
+typedef LONG (NTAPI* NtDelayExecution_t)(BOOLEAN alertable, PLARGE_INTEGER interval);
+NtDelayExecution_t g_nt_delay = nullptr;
+bool     g_mac_tried = false;
+LONGLONG g_mac_margin_us = 0;                    // current spin tail
+LONGLONG g_mac_floor_us = 0;                     // never below (the ini's mac_wait_margin_us / 2)
+LONGLONG g_mac_win_late_us = 0;                  // the worst late wake-up since the last decay
+long     g_mac_sleeps = 0, g_mac_sleeps_win = 0;
+// session report window
+LONGLONG g_ms_sleep_ticks = 0, g_ms_spin_ticks = 0, g_ms_late_max_us = 0, g_ms_late_sum_us = 0;
+long     g_ms_sleeps = 0, g_ms_over_margin = 0;
+
+void mac_wait_init() {
+    if (g_mac_tried) return;
+    g_mac_tried = true;
+    HMODULE nt = GetModuleHandleA("ntdll.dll");
+    g_nt_delay = nt ? (NtDelayExecution_t)(void*)GetProcAddress(nt, "NtDelayExecution") : nullptr;
+    g_mac_margin_us = g_mac_config.wait_margin_us;
+    g_mac_floor_us = g_mac_margin_us / 2 < 150 ? 150 : g_mac_margin_us / 2;
+    logger::logf(g_nt_delay ? "frame_limiter: Wine wait - NtDelayExecution to the microsecond, then a %lld us spin (adaptive, floor %lld)"
+                            : "frame_limiter: Wine wait - NtDelayExecution not found, Sleep(1) wait (%lld/%lld)",
+                 g_mac_margin_us, g_mac_floor_us);
+}
+
+void mac_wait_until(LONGLONG deadline, LARGE_INTEGER& now) {
+    mac_wait_init();
+    const LONGLONG f = g_qpc_freq.QuadPart;
+    while (now.QuadPart < deadline) {
+        const LONGLONG remaining_us = (deadline - now.QuadPart) * 1000000LL / f;
+        if (g_nt_delay && remaining_us > g_mac_margin_us + 50) {
+            const LONGLONG ask_us = remaining_us - g_mac_margin_us;
+            LARGE_INTEGER iv;
+            iv.QuadPart = -ask_us * 10;                       // relative, 100 ns units
+            const LONGLONG t0 = now.QuadPart;
+            g_nt_delay(FALSE, &iv);
+            QueryPerformanceCounter(&now);
+            g_ms_sleep_ticks += now.QuadPart - t0;
+            LONGLONG late_us = (now.QuadPart - t0) * 1000000LL / f - ask_us;
+            if (late_us < 0) late_us = 0;
+            ++g_ms_sleeps; g_ms_late_sum_us += late_us;
+            if (late_us > g_ms_late_max_us) g_ms_late_max_us = late_us;
+            if (late_us > g_mac_margin_us) ++g_ms_over_margin;
+            if (late_us > g_mac_win_late_us) g_mac_win_late_us = late_us;
+            // grow at once: the next wake-up this late must still land in the spin
+            if (late_us + 150 > g_mac_margin_us) {
+                g_mac_margin_us = late_us + 150 > 2500 ? 2500 : late_us + 150;
+            }
+            // decay every 500 sleeps (~2 s at 250 fps) toward the worst recent wake-up
+            if (++g_mac_sleeps_win >= 500) {
+                LONGLONG want = g_mac_win_late_us + 150;
+                if (want < g_mac_floor_us) want = g_mac_floor_us;
+                if (want < g_mac_margin_us) g_mac_margin_us -= (g_mac_margin_us - want + 3) / 4;
+                g_mac_win_late_us = 0;
+                g_mac_sleeps_win = 0;
+            }
+            ++g_mac_sleeps;
+            continue;
+        }
+        if (!g_nt_delay && remaining_us > 2500) { Sleep(1); QueryPerformanceCounter(&now); continue; }
+        const LONGLONG s0 = now.QuadPart;
+        while (now.QuadPart < deadline) { _mm_pause(); QueryPerformanceCounter(&now); }
+        g_ms_spin_ticks += now.QuadPart - s0;
+    }
+}
+
 // wait until the QPC deadline; `now` is updated
 void wait_until(LONGLONG deadline, LARGE_INTEGER& now) {
+    if (platform_mac()) {
+        static bool s_logged = false;
+        if (!s_logged) { s_logged = true; logger::logf("frame_limiter: Wine wait (mac profile)"); }
+        mac_wait_until(deadline, now);
+        return;
+    }
     const bool hr = hr_wanted();
     static int s_hr_logged = -1;
     if ((int)hr != s_hr_logged) {
@@ -274,6 +354,25 @@ void frame_limiter_late_poll(long* late, long* frames) {
 }
 
 long frame_limiter_total_frames() { return g_st_total; }
+
+bool frame_limiter_mac_stats(FrameLimiterMacStats* out, bool reset) {
+    if (!g_mac_tried) return false;
+    if (out) {
+        const double f = g_qpc_freq.QuadPart ? (double)g_qpc_freq.QuadPart : 1.0;
+        out->sleeps = g_ms_sleeps;
+        out->late_avg_us = g_ms_sleeps ? (double)g_ms_late_sum_us / g_ms_sleeps : 0.0;
+        out->late_max_us = (double)g_ms_late_max_us;
+        out->over_margin = g_ms_over_margin;
+        out->margin_us = (double)g_mac_margin_us;
+        out->sleep_ms = (double)g_ms_sleep_ticks * 1000.0 / f;
+        out->spin_ms = (double)g_ms_spin_ticks * 1000.0 / f;
+    }
+    if (reset) {
+        g_ms_sleep_ticks = 0; g_ms_spin_ticks = 0; g_ms_late_max_us = 0; g_ms_late_sum_us = 0;
+        g_ms_sleeps = 0; g_ms_over_margin = 0;
+    }
+    return true;
+}
 
 void frame_limiter_reset() {
     g_prev_end = 0;

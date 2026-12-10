@@ -60,6 +60,18 @@ struct FrameLimiterStats {
     double max_frame_ms;  // longest frame period
 };
 void frame_limiter_stats(FrameLimiterStats* out, bool reset);   // out may be null
+
+// mac profile: the Wine wait's window (session_report). false = not in use.
+struct FrameLimiterMacStats {
+    long   sleeps;          // coarse waits
+    double late_avg_us;     // wake-up after the asked time, average / worst
+    double late_max_us;
+    long   over_margin;     // wake-ups later than the spin tail (= a late frame unless the work was short)
+    double margin_us;       // the spin tail now
+    double sleep_ms;        // time slept / spun in the window
+    double spin_ms;
+};
+bool frame_limiter_mac_stats(FrameLimiterMacStats* out, bool reset);
 long frame_limiter_total_frames();   // frames since the patch went in, never reset (net_diag)
 void frame_limiter_late_poll(long* late, long* frames);   // reloops / frames since the last poll (render clock)
 

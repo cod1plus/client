@@ -1,4 +1,5 @@
 #include "video/window_patch.h"
+#include "core/platform.h"
 #include "video/mode_guard.h"
 #include "core/logger.h"
 #include "core/wndhub.h"
@@ -132,7 +133,9 @@ bool window_listener(HWND hwnd, UINT msg, WPARAM wParam, LPARAM, LRESULT*) {
         // game's mode on return - leaving a small backbuffer letterboxed on a
         // native desktop (meta). Re-set the engine's own last mode, and re-fit
         // the window if some earlier accident resized it.
-        if (activated && g_exclusive && !g_applying) {
+        // Mac (Wine): never a display mode change on activation - winemac / Siliconium keep the
+        // game's mode, and a switch there is a monitor resync (black screen) on every Cmd-Tab back
+        if (activated && g_exclusive && !g_applying && !platform_mac()) {
             if (mode_guard_reapply_fullscreen()) {
                 int mw = 0, mh = 0;
                 RECT rc;

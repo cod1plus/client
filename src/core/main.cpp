@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "core/patches.h"
+#include "core/platform.h"
 #include "core/single_instance.h"
 #include "features/pam_install.h"
 #include "features/news.h"
@@ -157,6 +158,7 @@ DWORD WINAPI patch_watcher_thread(LPVOID) {
             patches::use_pickup_tick();          // cod1x_use_pickup
             patches::ini_lock_tick();            // r_fullscreen read-only, r_displayRefresh at max
             patches::net_diag_tick();            // a network silence still open gets its line
+            patches::platform_tick();            // mac profile: com_maxfps below 250 = Siliconium's cap (one line)
         }
         patches::widescreen_update_stretch();    // drive the stretched-mode vfov ratio (live)
         patches::overlay_tick();                 // SwapBuffers hook still running? (diagnostic)
@@ -191,7 +193,9 @@ extern "C" BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved)
                          ""
 #endif
                          );
+            patches::platform_detect();      // Windows or Wine (a Mac through Siliconium): no side effect
             patches::load_config(hModule);
+            patches::platform_apply_profile();   // Wine: the mac profile overrides the configs it concerns
 
             // must run before FS_InitFilesystem so the first pak scan picks it up (~150ms sync on cache miss)
             patches::avatar_overlay_prepare_pk3_blocking();
@@ -235,17 +239,19 @@ extern "C" BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved)
             // A resolution the desktop is not already in can ONLY be presented by an
             // exclusive-fullscreen mode switch. Must run before the two patches below,
             // which it can turn off for this launch.
-            patches::display_mode_guard();
+            // Mac (Wine): the resolution, the Hz and r_fullscreen are Siliconium's (written into
+            // config_mp.cfg at every launch, display mode set by its own tool) - not touched here.
+            if (!patches::platform_mac()) patches::display_mode_guard();
             // `fullscreen = on/off` in the .ini beats a stale `seta r_fullscreen` left in
             // config_mp.cfg by an older build (players windowed without knowing why)
-            patches::enforce_ini_fullscreen();
+            if (!patches::platform_mac()) patches::enforce_ini_fullscreen();
             // a crash in the middle of a demo fast-forward left mss_volume 0 in config_mp.cfg
             patches::demo_seek_startup_recover();
             // `demo <name>` switches to the demo's mod when its map lives there (rPAM map packs)
             patches::demo_mod_install();
             // refresh_rate = max: a custom res the driver lists below the panel's max Hz
             // is swapped for the res that has it (4:3 stretch emulated by the mod)
-            patches::enforce_max_hz_native();
+            if (!patches::platform_mac()) patches::enforce_max_hz_native();
 
             // log every ChangeDisplaySettingsA + auto-retry a refused mode without
             // the forced refresh/bpp (AMD alt-tab restore failure -> white console)

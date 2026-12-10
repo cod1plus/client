@@ -16,7 +16,10 @@
 
 namespace patches {
 
-enum GpuSyncMode { GPU_SYNC_OFF = 0, GPU_SYNC_ON = 1, GPU_SYNC_AUTO = 2 };
+// MEASURE (mac profile, never from the ini): SwapBuffers hooked and timed, no wait at all - on
+// Metal (WineMetalGL) a glFinish stops the CPU/GPU overlap; the time spent in the present is the
+// "GPU" figure of the bilan line and the "gpu" part of the stall lines.
+enum GpuSyncMode { GPU_SYNC_OFF = 0, GPU_SYNC_ON = 1, GPU_SYNC_AUTO = 2, GPU_SYNC_MEASURE = 3 };
 
 struct GpuSyncConfig {
     int mode;      // GpuSyncMode; ini gpu_sync = off / on / auto

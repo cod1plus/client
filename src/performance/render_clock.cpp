@@ -21,6 +21,7 @@
 //   cg.time 0x20af00, cg.predictedPlayerState 0x20af14: commandTime +0, origin +0x14,
 //             velocity +0x20, viewangles +0xc0.
 #include "performance/render_clock.h"
+#include "core/platform.h"
 #include "core/hook_prof.h"
 #include "performance/frame_limiter.h"   // CODMP_MOUSE_ACTIVE_VA / _INITIALIZED_VA
 #include "input/rinput.h"
@@ -297,6 +298,11 @@ void render_clock_tick() {
         }
     }
     if (hz < 0) hz = 0;
+    if (hz && platform_mac()) {           // Mac (Wine): every extra draw is a Metal present - one frame per command
+        static bool s_said = false;
+        if (!s_said) { s_said = true; logger::logf("render_clock: cod1x_render_clock %d ignored (mac profile)", hz); }
+        hz = 0;
+    }
     if (hz > 1000) hz = 1000;
     if (hz && hz < 30) hz = 30;
     const int maxfps = cvi(find("com_maxfps"), 250);

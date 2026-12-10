@@ -16,6 +16,7 @@
 // delay" back. The fence stays a choice: cod1x_gpu_fence 1 (Ctrl+M > Display, live, archived, default
 // 0) or COD1RELOADED_GPU_FENCE=1 for an A/B.
 #include "performance/gpu_sync.h"
+#include "core/platform.h"
 #include "core/iat.h"
 #include "core/logger.h"
 #include "netcode/protocol_patch.h"      // CODMP_CVAR_GET_VA
@@ -147,6 +148,18 @@ BOOL WINAPI hk_swapbuffers(HDC dc) {
     const BOOL r = g_orig_swap ? g_orig_swap(dc) : FALSE;
     QueryPerformanceCounter(&ts);
     cod1x_swap_ticks += ts.QuadPart - t0.QuadPart;     // bench.cpp: time blocked in the driver's present
+    if (g_gpu_sync_config.mode == GPU_SYNC_MEASURE) {
+        // mac profile: no wait; the present itself is what the GPU costs the game thread
+        platform_log_gl_once();
+        if (!g_freq.QuadPart) QueryPerformanceFrequency(&g_freq);
+        const LONGLONG d = ts.QuadPart - t0.QuadPart;
+        g_sum_ticks += d;
+        g_last_ticks = d;
+        if (d > g_max_ticks) g_max_ticks = d;
+        ++g_frames;
+        pacing_note_present(ts.QuadPart);
+        return r;
+    }
     const bool wait = g_gpu_sync_config.mode != GPU_SYNC_OFF && !g_auto_off;
     if (wait && !g_resolve_tried) resolve_gl();
     if (!wait || !g_glFinish) {
@@ -203,6 +216,7 @@ void gpu_sync_stats(double* avg_us, double* max_us, long* frames, bool reset) {
 
 const char* gpu_sync_state() {
     if (!g_hooked || g_gpu_sync_config.mode == GPU_SYNC_OFF) return "off";
+    if (g_gpu_sync_config.mode == GPU_SYNC_MEASURE) return "present";
     if (g_auto_off) return "auto-off";
     return g_fence_on ? "fence" : "on";
 }
@@ -217,7 +231,10 @@ void gpu_sync_tick() {
     if (v != g_fence_want) InterlockedExchange(&g_fence_want, v);
 }
 
-bool gpu_sync_timing_1613() { return g_fence_want != 0 || g_fence_env; }
+bool gpu_sync_timing_1613() {
+    if (g_gpu_sync_config.mode == GPU_SYNC_MEASURE) return false;   // mac profile: the limiter has its own wait
+    return g_fence_want != 0 || g_fence_env;
+}
 
 void gpu_sync_start() {
     // TEST ONLY: COD1X_GPU_SYNC_OFF=1 in the environment (the bench script sets it for one launch) - ini_lock keeps
@@ -240,7 +257,8 @@ void gpu_sync_start() {
     g_orig_swap = (SwapBuffers_t)orig;
     g_hooked = true;
     logger::logf("gpu_sync: SwapBuffers hooked (%s; GL resolved at the first frame)",
-                 g_gpu_sync_config.mode == GPU_SYNC_AUTO ? "auto" : "on");
+                 g_gpu_sync_config.mode == GPU_SYNC_MEASURE ? "measure only - no wait (mac profile)"
+                 : g_gpu_sync_config.mode == GPU_SYNC_AUTO ? "auto" : "on");
 }
 
 double gpu_sync_last_us() {

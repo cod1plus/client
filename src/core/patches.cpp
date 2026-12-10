@@ -1,4 +1,5 @@
 #include "core/patches.h"
+#include "core/platform.h"
 #include "gameplay/viewheight_fix.h"
 #include "gameplay/lean_fix.h"
 #include "gameplay/swing_fix.h"
@@ -157,6 +158,9 @@ void load_config(HMODULE self_module) {
                          "Add a line [cod1reloaded] above the settings.");
         }
     }
+
+    // Windows or a Mac (Wine): decided here, before ini_lock_apply (core/platform.h)
+    platform_read_ini(ini_path);
 
     // -----------------------------------------------------------------------------
     // COMPETITIVE RELEASE: gameplay + netcode + ecosystem settings are HARDCODED in
