@@ -1,8 +1,10 @@
 // menu_hooks.cpp - see menu_hooks.h
 #include "ui/menu_hooks.h"
 #include "core/logger.h"
+#include "ui/ui_menu_limit.h"
 
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 
 namespace patches {
@@ -31,11 +33,32 @@ constexpr uintptr_t RVA_MENUCOUNT = 0x1c04b8;
 // WINDOW_HASFOCUS = 2 and WINDOW_VISIBLE = 4 (Menu_Close clears 6)
 constexpr uintptr_t RVA_MENUS     = 0x203720;
 constexpr size_t    MENU_STRIDE   = 0x70c;
-constexpr int       MENU_MAX      = 128;
+constexpr int       MENU_MAX      = 256;   // ui_menu_limit raises the UI's 64 to 256
 
 char      g_top[64] = "";
 HMODULE   g_ui_base = NULL;
 int       g_logged_fail = 0;
+
+// The UI keeps 64 menus at most (Menu_New drops the 65th and every later one in silence):
+// the server's script menus (precacheMenu) load last, so a PAM over the budget loses its
+// last ones - the quick message submenus (quickcommands...) in 2026-12: "1" in the V menu
+// closed it and opened nothing. One log line whenever the count changes says what is there.
+void report_menus(uintptr_t base) {
+    static int s_last = -1;
+    const int count = *(const int*)(base + RVA_MENUCOUNT);
+    if (count == s_last || count <= 0 || count > MENU_MAX) return;
+    s_last = count;
+    char line[3000];
+    const int cap = ui_menus_capacity();
+    const float pool = ui_pool_used_percent(base);
+    int o = snprintf(line, sizeof(line), "ui menus: %d/%d loaded, UI memory pool %.1f%% used%s:", count, cap, pool,
+                     count >= cap ? " - FULL, menus loaded after the last one were dropped" : "");
+    for (int i = 0; i < count && o < (int)sizeof(line) - 40; ++i) {
+        const char* n = *(const char* const*)(ui_menus_table(base) + (uintptr_t)i * MENU_STRIDE + 0x20);
+        o += snprintf(line + o, sizeof(line) - o, " %s", (n && !IsBadStringPtrA(n, 64)) ? n : "?");
+    }
+    logger::logf("%s", line);
+}
 
 void set_top(const char* name) {
     if (!name) name = "";
@@ -77,7 +100,7 @@ void scan_focused(uintptr_t base) {
     if (count <= 0 || count > MENU_MAX) return;
     const char* focused = nullptr;
     for (int i = 0; i < count; ++i) {
-        const uintptr_t m = base + RVA_MENUS + (uintptr_t)i * MENU_STRIDE;
+        const uintptr_t m = ui_menus_table(base) + (uintptr_t)i * MENU_STRIDE;
         const int flags = *(const int*)(m + 0x48);
         const char* name = *(const char* const*)(m + 0x20);
         if ((flags & 2) && name) { focused = name; break; }
@@ -86,7 +109,7 @@ void scan_focused(uintptr_t base) {
     else if (g_top[0]) {
         // nothing focused: still visible? keep "main" only while it is visible
         for (int i = 0; i < count; ++i) {
-            const uintptr_t m = base + RVA_MENUS + (uintptr_t)i * MENU_STRIDE;
+            const uintptr_t m = ui_menus_table(base) + (uintptr_t)i * MENU_STRIDE;
             const char* name = *(const char* const*)(m + 0x20);
             if (name && strcmp(name, g_top) == 0 && (*(const int*)(m + 0x48) & 4)) return;
         }
@@ -100,7 +123,7 @@ uintptr_t menu_slot(const char* name) {
     const int count = *(const int*)(base + RVA_MENUCOUNT);
     if (count <= 0 || count > MENU_MAX) return 0;
     for (int i = 0; i < count; ++i) {
-        const uintptr_t m = base + RVA_MENUS + (uintptr_t)i * MENU_STRIDE;
+        const uintptr_t m = ui_menus_table(base) + (uintptr_t)i * MENU_STRIDE;
         const char* n = *(const char* const*)(m + 0x20);
         if (n && strcmp(n, name) == 0) return m;
     }
@@ -179,7 +202,7 @@ void menu_hooks_tick() {
     if (!fresh && *(const uint8_t*)(base + RVA_ACTIVATE) == 0xE9) {
         static DWORD s_scan = 0;
         const DWORD now = GetTickCount();
-        if (now - s_scan > 1000) { s_scan = now; scan_focused(base); }
+        if (now - s_scan > 1000) { s_scan = now; scan_focused(base); report_menus(base); }
         return;
     }
 

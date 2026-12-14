@@ -5,9 +5,11 @@
 #include "ui/game_image.h"
 #include "ui/radar_map.h"
 #include "core/logger.h"
+#include "netcode/competitive.h"      // CODMP_CVAR_SET_VA (forced Cvar_Set)
 
 #include <GL/gl.h>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -50,23 +52,83 @@ const char* MENU_OVER  = "quickmessage_streamersystem_menu_overlay";
 const char* MENU_LEFT  = "quickmessage_streamersystem_menu_top_left";
 const char* MENU_RIGHT = "quickmessage_streamersystem_menu_top_right";
 
-// ---- the HUD kit (hud-kit-png/, hud/png/) ----
-constexpr DWORD COL_AXIS     = 0xFFE99F47;   // orange
-constexpr DWORD COL_ALLIES   = 0xFF67B2EE;   // blue
-constexpr DWORD COL_PANEL_T  = 0xFF212428;   // panel gradient, top
-constexpr DWORD COL_PANEL_B  = 0xFF15181B;   // panel gradient, bottom
-constexpr DWORD COL_EDGE     = 0xFF494E54;   // 1 px highlight on the top edge
-constexpr DWORD COL_DIVIDER  = 0xFF363A3F;
-constexpr DWORD COL_TEXT     = 0xFFF0F2F4;
-constexpr DWORD COL_MUTED    = 0xFF8C9298;
-constexpr DWORD COL_LABEL    = 0xFF63676C;
-constexpr DWORD COL_DANGER   = 0xFFE05252;
+// ---- the LAN look "War Room 1944" (canvas HUD streamer CoD1.6X, V2 LAN, 2026-11-22) ----
+constexpr DWORD COL_AXIS     = 0xFFFF7433;   // ember orange
+constexpr DWORD COL_ALLIES   = 0xFF4C9BFF;   // cobalt blue
+constexpr DWORD COL_PANEL_T  = 0xFF171C25;   // plate gradient, top
+constexpr DWORD COL_PANEL_B  = 0xFF0B0E13;   // plate gradient, bottom (ink)
+constexpr DWORD COL_EDGE     = 0xFF2A3039;   // 1 px highlight on the top edge
+constexpr DWORD COL_DIVIDER  = 0xFF232933;
+constexpr DWORD COL_TEXT     = 0xFFEEEAE2;   // bone
+constexpr DWORD COL_MUTED    = 0xFF8E96A1;
+constexpr DWORD COL_LABEL    = 0xFF6C747F;
+constexpr DWORD COL_DANGER   = 0xFFFF3D3D;   // bomb, headshots, low health
+constexpr DWORD COL_INK      = 0xFF0B0E13;
+constexpr DWORD COL_DEEP     = 0xFF05070A;
+constexpr DWORD COL_SOFT     = 0xFFC9CED6;
+constexpr DWORD COL_DIMKEY   = 0xFF2A3039;
 constexpr DWORD COL_DEADBAR  = 0xFF35383D;
 constexpr DWORD COL_BLACKBOX = 0xFF050608;
 constexpr DWORD COL_READY    = 0xFF59C97A;
 
+// ---- client game state / last snapshot (CoDMP.exe; same addresses as ui/minimap.cpp) ----
+constexpr uintptr_t VA_GS_SERVERINFO = 0x0148dcbc;   // cl.gameState.stringOffsets[CS_SERVERINFO]
+constexpr uintptr_t VA_GS_STRINGDATA = 0x0148fcbc;
+constexpr int       GS_MAX_CHARS     = 16000;
+constexpr uintptr_t VA_KEYCATCHERS   = 0x015b8aa4;   // cls.keyCatchers: 1 console, 2 UI menu, 4 chat line
+constexpr uintptr_t VA_SNAP_VALID    = 0x0148bba4;   // cl.snap.valid
+constexpr uintptr_t VA_SNAP_NUMENTS  = 0x0148dc8c;
+constexpr uintptr_t VA_SNAP_FIRSTENT = 0x0148dc94;
+constexpr uintptr_t VA_PARSE_ENTS    = 0x01512914;   // cl.parseEntities, entityState_t 0xf0 each
+constexpr int PARSE_MASK = 0x7ff, ENT_SIZE = 0xf0;
+// entityState_t (netfield table 0x580080, features/demo_tables.h)
+constexpr int ES_ETYPE = 0x4, ES_POS_X = 0x18, ES_POS_Y = 0x1c, ES_YAW = 0x40, ES_CLIENTNUM = 0x90,
+              ES_EVENTSEQ = 0xa4, ES_EVENTS = 0xa8;
+constexpr int ET_PLAYER = 1;
+// entity_event_t, from cgame_mp_x86.dll's event name table (0x30079078, 202 names)
+constexpr int EV_FIRE_WEAPON = 159, EV_FIRE_WEAPONB = 160, EV_FIRE_WEAPON_LASTSHOT = 161,
+              EV_FIRE_WEAPON_MG42 = 168;
+
+// "\key\value\..." of the current server's serverinfo (case-insensitive key)
+bool serverinfo_value(const char* key, char* out, int outsz) {
+    out[0] = 0;
+    if (!GetModuleHandleA("cgame_mp_x86.dll") || !*(volatile int*)VA_SNAP_VALID) return false;
+    const int off = *(volatile int*)VA_GS_SERVERINFO;
+    if (off <= 0 || off >= GS_MAX_CHARS) return false;
+    const char* s = (const char*)VA_GS_STRINGDATA + off;
+    const char* end = (const char*)VA_GS_STRINGDATA + GS_MAX_CHARS;
+    const int klen = (int)strlen(key);
+    while (s < end && *s == '\\') {
+        const char* k = s + 1;
+        const char* ke = k;
+        while (ke < end && *ke && *ke != '\\') ++ke;
+        if (ke >= end || !*ke) return false;
+        const char* v = ke + 1;
+        const char* ve = v;
+        while (ve < end && *ve && *ve != '\\') ++ve;
+        if (ke - k == klen && !_strnicmp(k, key, klen)) {
+            const int n = std::min((int)(ve - v), outsz - 1);
+            memcpy(out, v, n);
+            out[n] = 0;
+            return true;
+        }
+        if (ve >= end || !*ve) return false;
+        s = ve;
+    }
+    return false;
+}
+
 // ------------------------------------------------------------------ engine IO
 const char* eng_cvar(const char* name) {
+    // "mapname" is the LOCAL server's cvar ("nomap" on a client of a remote server): the map
+    // being played is the one of the server's serverinfo
+    if (!strcmp(name, "mapname")) {
+        static char s_map[64];
+        if (serverinfo_value("mapname", s_map, sizeof(s_map)) && s_map[0]) {
+            for (char* c = s_map; *c; ++c) *c = (char)tolower((unsigned char)*c);
+            return s_map;
+        }
+    }
     static std::unordered_map<std::string, void*> s_cache;
     void* cv = nullptr;
     auto it = s_cache.find(name);
@@ -194,6 +256,40 @@ struct FeedPlayer {
     char stance = 's';
     int kills = 0;
     std::string weapon;       // weapon file name ("kar98k_mp"), "" unknown
+    int ktot = -1, deaths = -1, adr = -1;   // match kills / deaths / damage per round (-1: older PAM)
+    int assists = -1, hs = -1, plants = -1, defuses = -1;
+    int nades = -1;                         // frag grenades left (-1: older PAM)
+    std::string second, pistol;             // second primary / pistol (weapon names), "" none
+    int clip = -1, reserve = -1;            // ammo of the weapon in hand (the followed player only)
+    int mvps = -1;                          // rounds he was the player of (-1: older PAM)
+    int hits = -1, hithead = 0;             // hits he made this round, last one on the head (REV31+)
+};
+
+struct KillEv {               // one kill of the feed's K field
+    int id = 0, att = -1, vic = -1;         // slots, -1 = not in the top bar (world, suicide)
+    std::string weapon;                     // weapon file name, "melee", "-"
+    bool hs = false;
+    int t = -1;                             // server time of the kill, tenths of a second (-1: older PAM)
+};
+
+struct ReplayInfo {           // P field while a killcam replays: whose eyes, which part of the past
+    int att = -1;                           // slot of the player replayed
+    int from = 0, len = 0, el = 0;          // tenths: server time shown first, length, played so far
+};
+
+struct PauseInfo {            // Q field: a ready-up is on (REV32+)
+    char kind = 0;            // 't' timeout, 'h' half-time, 'r' ready-up, 0 none
+    char team = '-';          // 'a' / 'x': who called the timeout
+    int  left = -1;           // seconds before it resumes by itself (-1: waits for the players)
+    int  ready = 0, total = 0;
+    int  to[2] = { -1, -1 };  // timeouts left: allies, axis (-1: none allowed)
+};
+
+struct RoundResult {          // W field, once the round is over
+    bool valid = false;
+    char winner = 0;          // 'a' allies, 'x' axis, 'd' draw
+    char reason = 0;          // 'e' elimination, 'b' bomb exploded, 'd' defused, 't' time
+    int  mvp = -1, kills = 0, hs = 0, dmg = 0;
 };
 
 struct Feed {
@@ -202,8 +298,47 @@ struct Feed {
     float bx = 0, by = 0, bz = 0;
     char clock_kind = 0;      // 'r' round, 's' strat, 'b' bomb, 0 none
     int  clock_tenths = 0;
+    int  round = -1, rounds = 0;            // N field: round number, rounds in the match
+    int  ot = 0, ot_base = 0;               // ... overtime number (0 = regulation), rounds before it:
+                                            // in overtime round/rounds/hist are the overtime's own
+    bool replay = false;                    // P field: a killcam is replaying the past
+    ReplayInfo rp;                          // ... and what it replays (newer PAMs)
+    bool mapover = false;                   // Z field: the map is over (winning screen)
+    PauseInfo pause;                        // Q field: timeout / half-time / ready-up
+    std::vector<KillEv> kills;
+    RoundResult res;
+    int  half = 0;                          // H field: halftime after this round (0 none)
+    int  swaps = 0;                         // S field: side switches so far (H is in first-half sides)
+    std::vector<std::pair<char, char>> hist;   // the match's rounds: winner a/x/d, reason e/b/d/t
     FeedPlayer p[10];
 };
+
+// the kill feed on screen = the feed's kills of the round; when each first came (its fade-in)
+std::unordered_map<int, DWORD> g_kill_seen;
+DWORD g_res_at = 0;                       // when the current round result first came
+DWORD g_rp_at = 0;                        // arrival of the replay's "played so far"
+DWORD g_mapover_at = 0;                   // when the map was over (winning screen)
+DWORD g_pause_at = 0;                     // when the current pause began (its fade-in)
+DWORD g_pause_left_at = 0;                // arrival of the pause's "seconds left"
+// kills per weapon of every player over the map (by name): "most kills with" on the winning screen
+std::unordered_map<std::string, std::unordered_map<std::string, int>> g_tally;
+std::string g_tally_map;
+std::string g_event_line, g_series;       // the PAM's event text and map series (their own cvars)
+// moments of the show
+bool  g_feed_primed = false;              // a first feed was read (its old kills are no news)
+struct Callout { int att = -1, kills = 0; DWORD at = 0; };
+Callout g_callout;                        // DOUBLE KILL ... ACE
+DWORD g_intro_at = 0;                     // strat time over: "ROUND n" card
+int   g_bomb_total = 0;                   // tenths on the bomb clock when it was planted
+DWORD g_hit_at[10] = {}, g_death_at[10] = {};
+// the followed player's hitmarker (modern CoD): his hit count going up, his kills in K
+struct HitMarker { DWORD at = 0; bool head = false, kill = false, hskill = false; };
+HitMarker g_hm;
+int   g_hm_prev[10] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+int   g_prev_hp[10] = {};
+bool  g_prev_alive[10] = {};
+std::string g_prev_score[2];
+DWORD g_score_at[2] = {};
 
 struct RadarWin {             // the PAM's radar window: bombsites (and a fallback frame)
     bool valid = false;
@@ -216,6 +351,7 @@ Slot     g_slot[10];
 Feed     g_feed;
 RadarWin g_win;
 std::string g_name[2], g_score[2], g_info;
+std::string g_tag[2];                     // the team tags of a FPSChallenge match (PAM top_team_tag), "" else
 bool     g_info_red = false;
 int      g_team_side[2] = { 2, 1 };   // team shown on the left / right
 DWORD    g_clock_at = 0;              // arrival of the current clock value
@@ -229,6 +365,126 @@ struct Track {
     float rx = 0, ry = 0;               // radar: rendered position (smoothed)
 };
 Track g_track[10];
+
+// ---- shots on the radar (CoD2x's radar_player_fire): read from the snapshot, not the feed.
+// A player's weapon events ride on his entityState (eventSequence + events[4], copied from
+// his playerState by the server); every new EV_FIRE_WEAPON* leaves a fading flash where he
+// stood, in the direction he faced. Only the players the camera's snapshot carries (its PVS)
+// are seen - as CoD2x, whose compass marks come from the same snapshot entities. The player
+// the camera follows is the snapshot's playerState, not an entity: no flash for him.
+struct FireMark { float x = 0, y = 0, yaw = 0; DWORD at = 0; };
+constexpr int MAX_FIRE_MARKS = 64;
+constexpr DWORD FIRE_MARK_MS = 900;
+FireMark g_fire[MAX_FIRE_MARKS];
+int g_fire_next = 0;
+struct EventTrack { int seq = 0; DWORD seen = 0; };
+EventTrack g_evt[64];
+
+bool is_fire_event(int ev) {
+    return ev == EV_FIRE_WEAPON || ev == EV_FIRE_WEAPONB || ev == EV_FIRE_WEAPON_LASTSHOT ||
+           ev == EV_FIRE_WEAPON_MG42;
+}
+
+void scan_fires() {
+    if (g_io != &g_engine_io || !*(volatile int*)VA_SNAP_VALID) return;
+    const int n = *(volatile int*)VA_SNAP_NUMENTS;
+    const int first = *(volatile int*)VA_SNAP_FIRSTENT;
+    if (n <= 0 || n > 1024) return;
+    const DWORD now = GetTickCount();
+    for (int i = 0; i < n; ++i) {
+        const char* es = (const char*)VA_PARSE_ENTS + ((first + i) & PARSE_MASK) * ENT_SIZE;
+        if (*(const int*)(es + ES_ETYPE) != ET_PLAYER) continue;
+        const int cn = *(const int*)(es + ES_CLIENTNUM);
+        if (cn < 0 || cn >= 64) continue;
+        const int seq = *(const int*)(es + ES_EVENTSEQ) & 0xff;      // 8 bits on the wire
+        EventTrack& t = g_evt[cn];
+        const bool known = t.seen && now - t.seen < 1000;            // was in view a moment ago
+        t.seen = now;
+        if (!known) { t.seq = seq; continue; }                       // just (re)appeared: no old shots
+        int d = (seq - t.seq) & 0xff;
+        if (d > 4) d = 4;                                            // only 4 events are kept
+        for (int k = d; k > 0; --k) {
+            const int ev = *(const int*)(es + ES_EVENTS + ((seq - k) & 3) * 4) & 0xff;
+            if (!is_fire_event(ev)) continue;
+            FireMark& f = g_fire[g_fire_next];
+            g_fire_next = (g_fire_next + 1) % MAX_FIRE_MARKS;
+            f.x = *(const float*)(es + ES_POS_X);
+            f.y = *(const float*)(es + ES_POS_Y);
+            f.yaw = *(const float*)(es + ES_YAW);
+            f.at = now;
+        }
+        t.seq = seq;
+    }
+}
+
+// ---- utility on the radar: grenades in the air and their explosions, from the snapshot
+// (entities the camera's snapshot carries, as the shots). A grenade in flight is a missile
+// entity (eType 4); its explosion an EV_GRENADE_EXPLODE (178, panzerfaust EV_ROCKET_EXPLODE
+// 179) - either a temporary event entity (eType 12 + event) or an event on the entity.
+constexpr int ET_MISSILE = 4, ET_EVENTS = 12, EV_GRENADE_EXPLODE = 178, EV_ROCKET_EXPLODE = 179;
+struct Nade { int num = -1; float x = 0, y = 0, bx = 0, by = 0, vx = 0, vy = 0; DWORD t0 = 0, seen = 0; };
+Nade g_nade[16];
+struct Boom { float x = 0, y = 0; DWORD at = 0; int num = -1; };
+Boom g_boom[16];
+int g_boom_next = 0;
+EventTrack g_evt_ent[1024];
+DWORD g_util_logged = 0;
+
+void add_boom(int num, float x, float y, DWORD now) {
+    for (const Boom& b : g_boom)                       // a temp entity lives several snapshots: once
+        if (b.at && now - b.at < 700 && fabsf(b.x - x) < 8 && fabsf(b.y - y) < 8) return;
+    Boom& b = g_boom[g_boom_next];
+    g_boom_next = (g_boom_next + 1) % 16;
+    b.x = x; b.y = y; b.at = now; b.num = num;
+}
+
+void scan_util() {
+    if (g_io != &g_engine_io || !*(volatile int*)VA_SNAP_VALID) return;
+    const int n = *(volatile int*)VA_SNAP_NUMENTS;
+    const int first = *(volatile int*)VA_SNAP_FIRSTENT;
+    if (n <= 0 || n > 1024) return;
+    const DWORD now = GetTickCount();
+    for (Nade& g : g_nade) if (g.num >= 0 && now - g.seen > 400) g.num = -1;
+    int missiles = 0;
+    for (int i = 0; i < n; ++i) {
+        const char* es = (const char*)VA_PARSE_ENTS + ((first + i) & PARSE_MASK) * ENT_SIZE;
+        const int num = *(const int*)es & 1023;
+        const int et = *(const int*)(es + ES_ETYPE);
+        const float bx = *(const float*)(es + ES_POS_X), by = *(const float*)(es + ES_POS_Y);
+        if (et == ET_MISSILE) {
+            ++missiles;
+            const float vx = *(const float*)(es + 0x24), vy = *(const float*)(es + 0x28);   // pos.trDelta
+            Nade* slot = nullptr;
+            for (Nade& g : g_nade) if (g.num == num) { slot = &g; break; }
+            if (!slot) for (Nade& g : g_nade) if (g.num < 0) { slot = &g; slot->num = num; slot->t0 = now; break; }
+            if (!slot) continue;
+            if (slot->bx != bx || slot->by != by) { slot->bx = bx; slot->by = by; slot->vx = vx; slot->vy = vy; slot->t0 = now; }   // a bounce
+            const float dt = std::min(3.0f, (now - slot->t0) / 1000.0f);
+            slot->x = bx + vx * dt; slot->y = by + vy * dt; slot->seen = now;
+            continue;
+        }
+        if (et == ET_EVENTS + EV_GRENADE_EXPLODE || et == ET_EVENTS + EV_ROCKET_EXPLODE) { add_boom(num, bx, by, now); continue; }
+        if (et == ET_PLAYER) continue;
+        // an event on the entity itself (the missile turned into the explosion)
+        const int seq = *(const int*)(es + ES_EVENTSEQ) & 0xff;
+        EventTrack& t = g_evt_ent[num];
+        const bool known = t.seen && now - t.seen < 1000;
+        t.seen = now;
+        if (known) {
+            int d = (seq - t.seq) & 0xff;
+            if (d > 4) d = 4;
+            for (int k = d; k > 0; --k) {
+                const int ev = *(const int*)(es + ES_EVENTS + ((seq - k) & 3) * 4) & 0xff;
+                if (ev == EV_GRENADE_EXPLODE || ev == EV_ROCKET_EXPLODE) add_boom(num, bx, by, now);
+            }
+        }
+        t.seq = seq;
+    }
+    if (missiles && now - g_util_logged > 30000) {
+        g_util_logged = now;
+        logger::logf("streamer_hud: utility - %d grenade(s) in the air in this snapshot (missile eType %d)", missiles, ET_MISSILE);
+    }
+}
 
 std::string g_last_feed_raw, g_last_win_raw;
 DWORD g_feed_changed_at = 0;
@@ -272,11 +528,34 @@ void read_slots() {
             if (g_slot[side * 5 + i].team) { g_team_side[side] = g_slot[side * 5 + i].team; break; }
     }
     if (g_team_side[0] == g_team_side[1]) g_team_side[1] = 3 - g_team_side[0];
+    // The PAM hides the top bar's boxes at the intermission: the winning screen keeps the last
+    // line-up it saw (names, teams) - enzo 2026-11-23, empty rows and "0 ALIVE" at the map's end.
+    {
+        static Slot s_keep[10];
+        static bool s_kept = false;
+        bool any = false;
+        for (int k = 0; k < 10; ++k) any = any || g_slot[k].present;
+        if (any) { for (int k = 0; k < 10; ++k) s_keep[k] = g_slot[k]; s_kept = true; }
+        else if (g_feed.mapover && s_kept) { for (int k = 0; k < 10; ++k) g_slot[k] = s_keep[k]; }
+    }
     for (int k = 0; k < 2; ++k) {
         g_name[k] = clean(g_io->cvar(k ? "ui_streamersystem_top_name2" : "ui_streamersystem_top_name1"));
+        g_tag[k] = clean(g_io->cvar(k ? "ui_streamersystem_top_tag2" : "ui_streamersystem_top_tag1"));
         g_score[k] = clean(g_io->cvar(k ? "ui_streamersystem_top_score2" : "ui_streamersystem_top_score1"));
     }
     g_info = clean(g_io->cvar("ui_streamersystem_top_info"), &g_info_red);
+    const DWORD now = GetTickCount();
+    for (int k = 0; k < 10; ++k) {
+        const Slot& s = g_slot[k];
+        if (s.present && s.alive && g_prev_alive[k] && s.hp < g_prev_hp[k]) g_hit_at[k] = now;
+        if (s.present && !s.alive && g_prev_alive[k]) g_death_at[k] = now;
+        g_prev_hp[k] = s.hp;
+        g_prev_alive[k] = s.present && s.alive;
+    }
+    for (int side = 0; side < 2; ++side) {
+        if (!g_prev_score[side].empty() && g_score[side] != g_prev_score[side]) g_score_at[side] = now;
+        g_prev_score[side] = g_score[side];
+    }
 }
 
 // Header fields start with a capital letter (T R X C B E ...), slots with a digit or "-"
@@ -305,6 +584,78 @@ void parse_feed(const char* raw) {
             case 'E':
                 if (c1 == 'r' || c1 == 's' || c1 == 'b') { f.clock_kind = c1; f.clock_tenths = atoi(tok.c_str() + 2); }
                 break;
+            case 'N':
+                if (c1 && c1 != '-') sscanf(tok.c_str() + 1, "%d.%d.%d.%d", &f.round, &f.rounds, &f.ot, &f.ot_base);
+                break;
+            case 'P':
+                f.replay = c1 == '1';
+                // "P1.<slot>.<from>.<length>.<played>" (tenths of a second, server time)
+                if (f.replay && tok.size() > 2 && tok[2] == '.') {
+                    char a[8] = "-";
+                    if (sscanf(tok.c_str() + 3, "%7[^.].%d.%d.%d", a, &f.rp.from, &f.rp.len, &f.rp.el) == 4)
+                        f.rp.att = a[0] == '-' ? -1 : atoi(a);
+                }
+                break;
+            case 'Z': f.mapover = c1 == '1'; break;
+            case 'S': f.swaps = atoi(tok.c_str() + 1); break;
+            case 'Q':
+                // "Q<kind>.<team>.<left>.<ready>.<players>.<to allies>.<to axis>"
+                if (c1 == 't' || c1 == 'h' || c1 == 'r') {
+                    char kd = 0, tm = '-';
+                    PauseInfo q;
+                    if (sscanf(tok.c_str() + 1, "%c.%c.%d.%d.%d.%d.%d", &kd, &tm, &q.left, &q.ready, &q.total, &q.to[0], &q.to[1]) >= 5) {
+                        q.kind = kd;
+                        q.team = tm;
+                        f.pause = q;
+                    }
+                }
+                break;
+            case 'H':
+                if (c1 && c1 != '-') {
+                    f.half = atoi(tok.c_str() + 1);
+                    const size_t colon = tok.find(':');
+                    if (colon != std::string::npos)
+                        for (size_t q = colon + 1; q + 1 < tok.size() + 1 && q < tok.size(); ) {
+                            const char w = tok[q], r = q + 1 < tok.size() ? tok[q + 1] : 't';
+                            if (w == 'a' || w == 'x' || w == 'd') f.hist.push_back(std::make_pair(w, r));
+                            q += 3;                                  // "<w><r>."
+                        }
+                }
+                break;
+            case 'K':
+                if (c1 && c1 != '-') {
+                    size_t p = 1;
+                    while (p < tok.size()) {
+                        size_t e = tok.find('/', p);
+                        if (e == std::string::npos) e = tok.size();
+                        const std::string it = tok.substr(p, e - p);
+                        p = e + 1;
+                        KillEv k;
+                        char a[8], v[8], w[64];
+                        int hs = 0, kt = -1;
+                        if (sscanf(it.c_str(), "%d.%7[^.].%7[^.].%63[^.].%d.%d", &k.id, a, v, w, &hs, &kt) >= 5) {
+                            k.att = a[0] == '-' ? -1 : atoi(a);
+                            k.vic = v[0] == '-' ? -1 : atoi(v);
+                            k.weapon = w;
+                            k.hs = hs != 0;
+                            k.t = kt;
+                            f.kills.push_back(k);
+                        }
+                    }
+                }
+                break;
+            case 'W':
+                if (c1 && c1 != '-') {
+                    char w = 0, r = 0, m[8] = "-";
+                    int kk = 0, hh = 0, dd = 0;
+                    if (sscanf(tok.c_str() + 1, "%c.%c.%7[^.].%d.%d.%d", &w, &r, m, &kk, &hh, &dd) >= 2) {
+                        f.res.valid = true;
+                        f.res.winner = w; f.res.reason = r;
+                        f.res.mvp = m[0] == '-' ? -1 : atoi(m);
+                        f.res.kills = kk; f.res.hs = hh; f.res.dmg = dd;
+                    }
+                }
+                break;
             }
         } else if (slot < 10) {
             FeedPlayer& p = f.p[slot++];
@@ -312,7 +663,14 @@ void parse_feed(const char* raw) {
                 int alive = 0, vis = 0, kills = 0;
                 char st = 's';
                 char weapon[64] = "";
-                const int n = sscanf(tok.c_str(), "%d,%f,%f,%f,%f,%c,%d,%63[^,],%d", &alive, &p.x, &p.y, &p.z, &p.yaw, &st, &vis, weapon, &kills);
+                char sec[64] = "-", pis[64] = "-";
+                const int n = sscanf(tok.c_str(), "%d,%f,%f,%f,%f,%c,%d,%63[^,],%d,%d,%d,%d,%d,%d,%d,%d,%d,%63[^,],%63[^,],%d,%d,%d,%d,%d", &alive, &p.x, &p.y,
+                                     &p.z, &p.yaw, &st, &vis, weapon, &kills, &p.ktot, &p.deaths, &p.adr, &p.assists, &p.hs,
+                                     &p.plants, &p.defuses, &p.nades, sec, pis, &p.clip, &p.reserve, &p.mvps, &p.hits, &p.hithead);
+                if (n >= 19) {
+                    if (strcmp(sec, "-")) p.second = sec;
+                    if (strcmp(pis, "-")) p.pistol = pis;
+                }
                 if (n >= 6) {
                     p.present = true;
                     p.alive = alive != 0;
@@ -326,7 +684,53 @@ void parse_feed(const char* raw) {
         if (bar >= s.size()) break;
     }
     f.valid = f.t >= 0 && slot == 10;
+    // hits: the followed player's count going up = a hitmarker (a kill in K, below, turns it red)
+    {
+        const DWORD now = GetTickCount();
+        for (int k = 0; k < 10; ++k) {
+            const int h = f.p[k].hits;
+            if (h < 0) { g_hm_prev[k] = -1; continue; }
+            if (g_feed_primed && k == f.cam && g_hm_prev[k] >= 0 && h > g_hm_prev[k]) {
+                g_hm.at = now; g_hm.kill = false; g_hm.hskill = false; g_hm.head = f.p[k].hithead != 0;
+            }
+            g_hm_prev[k] = h;                                    // also a new round's 0
+        }
+    }
     if (f.clock_kind != g_feed.clock_kind || f.clock_tenths != g_feed.clock_tenths) g_clock_at = GetTickCount();
+    {
+        const DWORD now = GetTickCount();
+        if (f.kills.empty()) g_kill_seen.clear();                 // a new round
+        // a new match (or map): the per-player weapon tallies of the winning screen start again
+        {
+            const std::string map = g_io->cvar("mapname");
+            if (map != g_tally_map || (f.round == 1 && f.hist.empty() && f.ot_base == 0 && g_feed.round > 1)) {
+                g_tally_map = map;
+                g_tally.clear();
+            }
+        }
+        for (const KillEv& k : f.kills) {
+            if (g_kill_seen.count(k.id)) continue;
+            g_kill_seen[k.id] = now;
+            if (k.att >= 0 && k.att < 10 && !g_slot[k.att].name.empty() && k.weapon != "-")
+                ++g_tally[g_slot[k.att].name][k.weapon];
+            if (!g_feed_primed || k.att < 0) continue;
+            if (k.att == f.cam) {                                       // the followed player's kill
+                g_hm.at = now; g_hm.kill = true; g_hm.hskill = k.hs; g_hm.head = k.hs;
+            }
+            // a fresh kill: how many has its author made this round?
+            int n = 0;
+            for (const KillEv& o : f.kills) if (o.att == k.att && o.id <= k.id) ++n;
+            if (n >= 2) { g_callout.att = k.att; g_callout.kills = n; g_callout.at = now; }
+        }
+        if (f.res.valid && !g_feed.res.valid) g_res_at = now;
+        if (f.replay && (!g_feed.replay || f.rp.el != g_feed.rp.el || f.rp.from != g_feed.rp.from)) g_rp_at = now;
+        if (f.mapover && !g_feed.mapover) g_mapover_at = now;
+        if (f.pause.kind && f.pause.kind != g_feed.pause.kind) g_pause_at = now;
+        if (f.pause.left != g_feed.pause.left || f.pause.kind != g_feed.pause.kind) g_pause_left_at = now;
+        if (g_feed.clock_kind == 's' && f.clock_kind == 'r') g_intro_at = now;
+        if (f.clock_kind == 'b' && (g_feed.clock_kind != 'b' || f.clock_tenths > g_bomb_total)) g_bomb_total = f.clock_tenths;
+        if (f.valid) g_feed_primed = true;
+    }
     g_feed = f;
 
     // a new sample for every living player: velocity for the extrapolation
@@ -444,6 +848,18 @@ const Icon& icon_from_art(const std::string& key, const std::string& art_path) {
 const Icon& weapon_icon(const std::string& weapon) {
     auto it = g_icons.find("wpn:" + weapon);
     if (it != g_icons.end() && it->second.tried && ui_tex_known(it->second.key.c_str())) return it->second;
+    // the DLL's own silhouette (rendered from the 3D model) when it has one
+    {
+        Icon& ic = g_icons["wpn:" + weapon];
+        ic.tried = true;
+        ic.key = "hud:wpn:" + weapon;
+        float aspect = 1;
+        if (ui_lan_weapon_icon(ic.key.c_str(), weapon.c_str(), &aspect)) {
+            ic.ok = true;
+            ic.aspect = aspect;
+            return ic;
+        }
+    }
     std::string art;
     void* buf = nullptr;
     const std::string file = "weapons/mp/" + weapon;
@@ -461,13 +877,16 @@ const Icon& weapon_icon(const std::string& weapon) {
     return icon_from_art("wpn:" + weapon, art);
 }
 
-// draws an icon fitted in (x, y, w, h), aligned left (-1), centre (0) or right (1)
-float draw_icon(const Icon& ic, float x, float y, float w, float h, int align, DWORD col) {
+std::string weapon_file(const std::string& w);   // "mp40" -> "mp40_mp" (the broadcast block)
+
+// draws an icon fitted in (x, y, w, h), aligned left (-1), centre (0) or right (1);
+// flip = mirrored (the muzzle to the left, for the right-hand team)
+float draw_icon(const Icon& ic, float x, float y, float w, float h, int align, DWORD col, bool flip = false) {
     if (!ic.ok) return 0;
     float iw = h * ic.aspect, ih = h;
     if (iw > w) { iw = w; ih = w / ic.aspect; }
     const float ix = align < 0 ? x : align > 0 ? x + w - iw : x + (w - iw) / 2;
-    ui_tex_draw(ic.key.c_str(), ix, y + (h - ih) / 2, iw, ih, 0, 0, 1, 1, col);
+    ui_tex_draw(ic.key.c_str(), ix, y + (h - ih) / 2, iw, ih, flip ? 1.0f : 0.0f, 0, flip ? 0.0f : 1.0f, 1, col);
     return iw;
 }
 
@@ -560,7 +979,7 @@ void panel(float x, float y, float w, float h, float r, DWORD top = COL_PANEL_T,
 }
 
 // the kit's diagonal stripes (scoreboard.png), screen-anchored so the cards line up
-void stripes(float x, float y, float w, float h, float alpha) {
+void stripes(float x, float y, float w, float h, float alpha, DWORD col = 0xFFFFFFFF) {
     if (!ui_tex_known("hud:stripes")) {
         const int N = 12;                                  // 45 degrees, period 12 px
         unsigned char tex[N * N * 4];
@@ -578,7 +997,7 @@ void stripes(float x, float y, float w, float h, float alpha) {
         ui_tex_upload("hud:stripes", N, N, tex, true, false);
     }
     const float N = 12;
-    ui_tex_draw("hud:stripes", x, y, w, h, x / N, y / N, (x + w) / N, (y + h) / N, with_alpha(0xFFFFFFFF, alpha));
+    ui_tex_draw("hud:stripes", x, y, w, h, x / N, y / N, (x + w) / N, (y + h) / N, with_alpha(col, alpha));
 }
 
 // letter-spaced small caps (the kit's labels: "EN VIE 5/5", "ROUND 1")
@@ -687,7 +1106,7 @@ void draw_card(float x, float y, float w, float h, int k) {
     }
     if (s.alive) {
         if (!f.weapon.empty()) {
-            const Icon& wi = weapon_icon(f.weapon);
+            const Icon& wi = weapon_icon(weapon_file(f.weapon));
             draw_icon(wi, lx + 4 * S, row2 - 10 * S, x + w - pad - lx - 4 * S, 20 * S, 1, with_alpha(0xFFFFFFFF, 0.92f));
         } else if (!s.weapon_text.empty()) {
             label(x + w - pad, row2 - 5 * S, 9, COL_MUTED, upper(s.weapon_text).c_str(), 1, 600);
@@ -836,18 +1255,60 @@ float draw_topbar(float vw) {
     return std::max(top + card_h + 24 * S, y1);
 }
 
+#include "ui/streamer_hud_v2.inl"      // the broadcast, LAN look (scorebug ... winning screen)
+
+// The game's own 2D is skipped while the broadcast is on screen: the HUD of the followed
+// player (health, ammo, compass, stance, weapon list), the PAM's hudelems (round clock,
+// texts), obituaries, "Connection Interrupted", the lagometer. CG_Draw2D (cgame 0x300199e0)
+// tests cg_draw2D at 0x30019a0f (je over the HUD, but it still runs 0x300181b0 and the
+// hudelems drawn there); while the overlay is up that branch becomes a jmp to the very end
+// (0x30019aed). Set back as soon as the overlay goes away; checked every frame, so a cgame
+// reloaded by a map change is patched again. The UI menus (the PAM's streamer menu, its
+// scoreboard, its help on Space) are not cgame's and stay.
+// `set cod1x_streamer_cleanhud 0` keeps the game's 2D.
+constexpr uintptr_t RVA_CG_DRAW2D_TEST = 0x19a0f;
+const unsigned char DRAW2D_ORIG[6]  = { 0x0F, 0x84, 0xD3, 0x00, 0x00, 0x00 };   // je  0x30019ae8
+const unsigned char DRAW2D_SKIP[6]  = { 0xE9, 0xD9, 0x00, 0x00, 0x00, 0x90 };   // jmp 0x30019aed
+void game_hud_hidden(bool hide) {
+    if (g_io != &g_engine_io) return;
+    const uintptr_t cg = (uintptr_t)GetModuleHandleA("cgame_mp_x86.dll");
+    if (!cg) return;
+    unsigned char* site = (unsigned char*)(cg + RVA_CG_DRAW2D_TEST);
+    if (hide && !strcmp(g_io->cvar("cod1x_streamer_cleanhud"), "0")) hide = false;
+    const unsigned char* want = hide ? DRAW2D_SKIP : DRAW2D_ORIG;
+    const unsigned char* other = hide ? DRAW2D_ORIG : DRAW2D_SKIP;
+    if (!memcmp(site, want, 6)) return;                     // already so
+    if (memcmp(site, other, 6)) {                           // not the cgame we know: hands off
+        static int s_warned = 0;
+        if (!s_warned++) logger::logf("streamer_hud: CG_Draw2D test not recognised (%02x %02x) - game HUD left as is", site[0], site[1]);
+        return;
+    }
+    DWORD old = 0;
+    if (!VirtualProtect(site, 6, PAGE_EXECUTE_READWRITE, &old)) return;
+    memcpy(site, want, 6);
+    VirtualProtect(site, 6, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), site, 6);
+    logger::logf("streamer_hud: game 2D %s", hide ? "skipped (broadcast on screen)" : "back");
+}
+
 // ------------------------------------------------------------------- radar
-struct RadarBox { float x, y, w, h; float wx0, wy0, wsx, wsy; };   // screen rect <- world rect
+struct RadarBox {
+    float x, y, w, h;                  // the map picture on screen (may reach past the panel)
+    float wx0, wy0, wsx, wsy;          // the world window it shows
+    float vx = 0, vy = 0, vw = 0, vh = 0;   // the visible square (what is outside is clipped)
+};
 
 void radar_point(const RadarBox& b, float wx, float wy, float* sx, float* sy, bool* inside) {
     float x = b.x + (wx - b.wx0) / b.wsx * b.w;
     float y = b.y + (1 - (wy - b.wy0) / b.wsy) * b.h;
     bool in = true;
     const float m = 5 * S;
-    if (x < b.x + m) { x = b.x + m; in = false; }
-    if (x > b.x + b.w - m) { x = b.x + b.w - m; in = false; }
-    if (y < b.y + m) { y = b.y + m; in = false; }
-    if (y > b.y + b.h - m) { y = b.y + b.h - m; in = false; }
+    const float lx = b.vw > 0 ? b.vx : b.x, ly = b.vw > 0 ? b.vy : b.y;
+    const float lw = b.vw > 0 ? b.vw : b.w, lh = b.vw > 0 ? b.vh : b.h;
+    if (x < lx + m) { x = lx + m; in = false; }
+    if (x > lx + lw - m) { x = lx + lw - m; in = false; }
+    if (y < ly + m) { y = ly + m; in = false; }
+    if (y > ly + lh - m) { y = ly + lh - m; in = false; }
     *sx = x; *sy = y;
     if (inside) *inside = in;
 }
@@ -861,9 +1322,14 @@ void corner_brackets(float x, float y, float w, float h, float arm, float th, DW
 
 void draw_radar(float top) {
     if (!g_feed.radar) return;
-    const float pad = 12 * S;
-    const float max_w = 372 * S, max_h = 340 * S;
-    radar_request((int)(max_w - 2 * pad), (int)(max_h - 2 * pad - 14 * S));
+    const float pad = 0;
+    const float side = 340 * S, inner = side - 2 * pad;      // a square panel the map fills (LAN look)
+    const float foot = 32 * S;                               // the bar under it: map, bomb
+    float aspect = 1;
+    if (g_radar_ok && g_radar.span_y > 0) aspect = g_radar.span_x / g_radar.span_y;
+    else if (g_win.valid && g_win.sy > 0) aspect = g_win.sx / g_win.sy;
+    aspect = std::min(2.5f, std::max(0.4f, aspect));
+    radar_request((int)(inner * std::max(1.0f, aspect)), (int)(inner * std::max(1.0f, 1.0f / aspect)));
 
     // world window: the client's own drawing, or the PAM's frame while it is being built
     RadarBox b;
@@ -873,35 +1339,48 @@ void draw_radar(float top) {
         img_w = (float)g_radar_w; img_h = (float)g_radar_h;
     } else if (g_win.valid) {
         b.wx0 = g_win.cx - g_win.sx / 2; b.wy0 = g_win.cy - g_win.sy / 2; b.wsx = g_win.sx; b.wsy = g_win.sy;
-        const float fit = std::min((max_w - 2 * pad) / g_win.sx, (max_h - 2 * pad - 14 * S) / g_win.sy);
+        const float fit = std::max(inner / g_win.sx, inner / g_win.sy);
         img_w = g_win.sx * fit; img_h = g_win.sy * fit;
     } else {
         return;
     }
-    const float pw = img_w + 2 * pad, ph = img_h + 2 * pad + 14 * S;
-    const float x = 14 * S, y = top;
-    b.x = x + pad; b.y = y + pad; b.w = img_w; b.h = img_h;
-
-    // panel: the kit's minimap - near-black, a fine grid, orange corners, N
-    ui_shadow(x, y, pw, ph, 2 * S, 14 * S, 0x90000000);
-    ui_aa_rect(x, y, pw, ph, 2 * S, 0xF00D1013);
+    const float pw = side, ph = side;
+    const float x = 24 * S, y = top;
+    // what the square looks at: the followed player, else the planted bomb, else the middle
     {
-        ui_clip_push(x + 1, y + 1, pw - 2, ph - 2);
-        const float step = 24 * S;
-        for (float gx = x + fmodf(pw / 2, step); gx < x + pw; gx += step) ui_rect(floorf(gx), y, 1, ph, 0x0DFFFFFF);
-        for (float gy = y + fmodf(ph / 2, step); gy < y + ph; gy += step) ui_rect(x, floorf(gy), pw, 1, 0x0DFFFFFF);
+        float fx = b.wx0 + b.wsx / 2, fy = b.wy0 + b.wsy / 2;
+        const int cam = g_feed.cam;
+        if (cam >= 0 && cam < 10 && g_feed.p[cam].present) { float z; predicted(cam, &fx, &fy, &z); }
+        else if (g_feed.bomb) { fx = g_feed.bx; fy = g_feed.by; }
+        const float px_ = (fx - b.wx0) / b.wsx * img_w, py_ = (1 - (fy - b.wy0) / b.wsy) * img_h;
+        float ox = std::min(0.0f, std::max(inner - img_w, inner / 2 - px_));
+        float oy = std::min(0.0f, std::max(inner - img_h, inner / 2 - py_));
+        ox = ui_smooth(0x5A01, ox, 5.0f);
+        oy = ui_smooth(0x5A02, oy, 5.0f);
+        b.x = x + pad + ox; b.y = y + pad + oy; b.w = img_w; b.h = img_h;
+        b.vx = x + pad; b.vy = y + pad; b.vw = inner; b.vh = inner;
+    }
+
+    // panel: an ink plate, its top-left corner cut, the map, a bar under it (LAN look)
+    ui_shadow(x, y, pw, ph + foot, 0, 24 * S, 0x80000000);
+    plate(x, y, pw, ph + foot, 22 * S, 0, 0, 0, 0xE60B0E13, 0xE60B0E13);
+    if (g_radar_ok) {
+        ui_clip_push(b.vx, b.vy, b.vw, b.vh);
+        ui_tex_draw("radar:map", b.x, b.y, b.w, b.h, 0, 0, 1, 1, 0xEBFFFFFF);
         ui_clip_pop();
     }
-    if (g_radar_ok) ui_tex_draw("radar:map", b.x, b.y, b.w, b.h, 0, 0, 1, 1, 0xFFFFFFFF);
-    corner_brackets(x, y, pw, ph, 14 * S, 2 * S, COL_AXIS);
-    text(x + 9 * S, y + 6 * S, 12, 800, COL_AXIS, "N");
     {
-        std::string m = g_io->cvar("mapname");
-        if (m.rfind("mp_", 0) == 0) m = m.substr(3);
-        label(x + 10 * S, y + ph - 18 * S, 9.5f, 0xFF7A7F85, upper(m).c_str());
+        const float fy = y + ph;
+        ui_rect(x, fy, pw, foot, COL_DEEP);
+        vt(x + 14 * S, fy + foot / 2, F_DISP, 15, COL_TEXT, map_label().c_str(), -1, 3);
+        if (g_feed.bomb) {
+            const float pulse = 0.5f + 0.5f * sinf(GetTickCount() * 0.008f);
+            const float bw = vt(x + pw - 14 * S, fy + foot / 2, F_BOLD, 12, COL_DANGER, "BOMB PLANTED", 1, 2);
+            glyph_bomb(x + pw - 14 * S - bw - 12 * S, fy + foot / 2, 14 * S, with_alpha(COL_DANGER, 0.5f + 0.5f * pulse));
+        }
     }
 
-    // bombsites: the kit's objective diamond
+    // bombsites: a cut plate with the letter
     const char* letter[2] = { "A", "B" };
     for (int k = 0; k < 2; ++k) {
         bool have = g_radar_ok ? g_radar.site[k] : false;
@@ -910,11 +1389,10 @@ void draw_radar(float top) {
         if (!have) continue;
         float sx, sy;
         radar_point(b, wx, wy, &sx, &sy, nullptr);
-        const float r = 10 * S;
-        const float d[8] = { sx, sy - r, sx + r, sy, sx, sy + r, sx - r, sy };
-        ui_aa_poly(d, 4, 0xE6241A0F);
-        ui_aa_poly_stroke(d, 4, 1.5f * S, COL_AXIS);
-        text_mid(sx, sy, 10.5f, 800, COL_TEXT, letter[k], 0);
+        const float r = 14 * S;
+        plate(sx - r, sy - r, 2 * r, 2 * r, 7 * S, 0, 0, 0, 0xD905070A, 0xD905070A);
+        plate_stroke(sx - r + 1 * S, sy - r + 1 * S, 2 * r - 2 * S, 2 * r - 2 * S, 6 * S, 0, 0, 0, 2 * S, COL_TEXT);
+        vt(sx, sy, F_BLACK, 17, COL_TEXT, letter[k], 0);
     }
 
     // planted bomb
@@ -925,6 +1403,57 @@ void draw_radar(float top) {
         ui_aa_ring(sx, sy, (5 + 12 * t) * S, 2 * S, with_alpha(COL_DANGER, 1 - t));
         ui_aa_disc(sx, sy, 4.5f * S, COL_DANGER);
         ui_aa_ring(sx, sy, 4.5f * S, 1.2f * S, 0xFF1A0808);
+    }
+
+    // shots (under the players): a short cone in the firing direction and a ring, fading
+    {
+        const DWORD now = GetTickCount();
+        for (const FireMark& f : g_fire) {
+            if (!f.at || now - f.at >= FIRE_MARK_MS) continue;
+            const float a = 1.0f - (float)(now - f.at) / FIRE_MARK_MS;
+            float sx, sy;
+            bool inside;
+            radar_point(b, f.x, f.y, &sx, &sy, &inside);
+            if (!inside) continue;
+            const float yaw = f.yaw * 3.14159265f / 180.0f;
+            const float ex = cosf(yaw), ey = -sinf(yaw);              // world +Y is screen up
+            const float spread = 0.16f, len = (26.0f + 10.0f * (1 - a)) * S;
+            float cone[2 * 5];
+            cone[0] = sx; cone[1] = sy;
+            for (int q = 0; q < 4; ++q) {
+                const float ang = -spread + 2 * spread * q / 3;
+                const float c = cosf(ang), s = sinf(ang);
+                cone[2 + q * 2] = sx + (ex * c - ey * s) * len;
+                cone[3 + q * 2] = sy + (ex * s + ey * c) * len;
+            }
+            ui_aa_poly(cone, 5, with_alpha(0xFFFFF0A0, 0.55f * a));
+            ui_aa_ring(sx, sy, (7.5f + 7.0f * (1 - a)) * S, 1.6f * S, with_alpha(0xFFFFF0A0, 0.8f * a));
+        }
+    }
+
+    // utility: grenades in the air (a small grenade), explosions (a ring the size of the blast)
+    {
+        const DWORD now = GetTickCount();
+        for (const Boom& bm : g_boom) {
+            if (!bm.at || now - bm.at > 1200) continue;
+            const float t = (now - bm.at) / 1200.0f;
+            float sx, sy;
+            bool inside;
+            radar_point(b, bm.x, bm.y, &sx, &sy, &inside);
+            if (!inside) continue;
+            const float rr = std::max(6 * S, 256.0f / b.wsx * b.w);            // the grenade's damage radius
+            ui_aa_disc(sx, sy, rr * (0.4f + 0.6f * t), with_alpha(0xFFFF9A3C, 0.28f * (1 - t)));
+            ui_aa_ring(sx, sy, rr * (0.4f + 0.6f * t), 2 * S, with_alpha(0xFFFFB45C, 0.9f * (1 - t)));
+        }
+        for (const Nade& g : g_nade) {
+            if (g.num < 0) continue;
+            float sx, sy;
+            bool inside;
+            radar_point(b, g.x, g.y, &sx, &sy, &inside);
+            if (!inside) continue;
+            ui_aa_disc(sx, sy, 6 * S, 0xE60B0D10);
+            glyph_nade(sx, sy + 0.5f * S, 10 * S, 0xFFFFE08A);
+        }
     }
 
     const float follow = 1 - expf(-g_dt * 14.0f);
@@ -973,7 +1502,16 @@ void draw_radar(float top) {
             char num[4];
             snprintf(num, sizeof(num), "%d", (k + 1) % 10);
             text_mid(sx, sy, r * 1.35f / S, 800, with_alpha(0xFF0B0D10, a), num, 0);
-            if (followed) ui_aa_ring(sx, sy, r + 4.5f * S, 1.8f * S, 0xFFFFFFFF);
+            if (followed) {
+                // the followed player: a white ring that breathes, and his name over the dot
+                const float pulse = 0.5f + 0.5f * sinf(GetTickCount() * 0.006f);
+                ui_aa_ring(sx, sy, r + 4.5f * S, 1.8f * S, 0xFFFFFFFF);
+                ui_aa_ring(sx, sy, r + 7 * S + 5 * S * pulse, 1.4f * S, with_alpha(0xFFFFFFFF, 0.55f * (1 - pulse)));
+                const std::string nm = upper(g_slot[k].name);
+                const float tw = ctext_w(12, 700, nm.c_str(), 1) + 12 * S;
+                ui_aa_rect(sx - tw / 2, sy - r - 26 * S, tw, 18 * S, 2 * S, 0xE60B0D10);
+                ctext(sx, sy - r - 17 * S, 12, 700, COL_TEXT, nm.c_str(), 0, 1);
+            }
         }
     }
 }
@@ -1099,24 +1637,63 @@ bool streamer_hud_update() {
     if (g_dt > 0.1f) g_dt = 0.1f;
     g_last_frame = now;
 
-    const char* feed = g_io->cvar("ui_streamersystem_feed");
+    // positions etc. 10 times a second + the events (kills, result, history) in their own cvar
+    std::string feed = g_io->cvar("ui_streamersystem_feed");
+    const char* events = g_io->cvar("ui_streamersystem_events");
+    if (events[0] && !feed.empty()) { feed += "|"; feed += events; }
     if (g_last_feed_raw != feed) {
         g_last_feed_raw = feed;
-        parse_feed(feed);
+        parse_feed(feed.c_str());
         if (g_feed.valid && g_feed.t != g_last_t) { g_last_t = g_feed.t; g_feed_changed_at = now; }
     }
     const char* win = g_io->cvar("ui_streamersystem_radarwin");
     if (g_last_win_raw != win) { g_last_win_raw = win; parse_window(win); }
+    g_event_line = g_io->cvar("ui_streamersystem_event");     // "text|text|..." (scr_streamer_text*)
+    g_series = g_io->cvar("ui_streamersystem_series");        // "map.s1.s2;map.s1.s2" (maps before this one)
     read_slots();
     return g_feed.valid && now - g_feed_changed_at < 3000;
+}
+
+// The PAM puts a new streamer on a black screen and asks his client, every second, to open
+// the quick message menu (= its streamer menu): ui_quickmessage_streamer 1 and exec_cmd
+// "mp_quickmessage". zPAM relies on the client running exec_cmd; CoD1 never does, so the PAM
+// ends up printing "Open the streamer system menu using the Quick Chat button". The 1.6X
+// client opens it itself, as CoD2x does: choosing "Streamer" in the team menu is enough.
+// Only while the PAM is really waiting: exec_cmd keeps "mp_quickmessage" for good once set,
+// but while it waits the PAM parks the streamer at (-99999, -99999, -99999) behind a black
+// screen (_streamer.gsc openStreamMenu) - the camera there is the sign. A streamer who
+// closes his menu himself (Esc) is left alone.
+// Not while the console, another menu or the chat line is up; `set cod1x_streamer_autoopen 0`
+// turns it off (back to the Quick Message key).
+void auto_open_streamer_menu(bool menu_up) {
+    if (menu_up) return;
+    if (strcmp(g_io->cvar("ui_quickmessage_streamer"), "1") != 0) return;
+    if (strcmp(g_io->cvar("exec_cmd"), "mp_quickmessage") != 0) return;
+    if (!strcmp(g_io->cvar("cod1x_streamer_autoopen"), "0")) return;
+    if (*(volatile int*)VA_KEYCATCHERS & 7) return;
+    float fx, fy, org[3], ax[9];
+    if (!g_io->camera || !g_io->camera(&fx, &fy, org, ax)) return;
+    if (!(org[0] < -50000.0f && org[1] < -50000.0f)) return;     // not parked: not waiting
+    if (!*(volatile int*)VA_SNAP_VALID || !g_io->cvar("sv_serverid")[0]) return;
+    static DWORD s_at = 0;
+    static int s_logged = 0;
+    const DWORD now = GetTickCount();
+    if (now - s_at < 2000) return;
+    s_at = now;
+    g_io->command("mp_quickmessage\n");
+    if (s_logged++ < 5) logger::logf("streamer_hud: the PAM asks for its streamer menu: opened (mp_quickmessage)");
 }
 
 bool streamer_hud_frame() {
     if (!engine_ready()) return false;
 
+    const bool menu_up = ui_menu_visible(MENU_ROOT) || ui_menu_visible(MENU_OVER);
+    auto_open_streamer_menu(menu_up);
+
     // the streamer overlay is on screen only while the PAM streamer menu is open
-    if (!ui_menu_visible(MENU_ROOT) && !ui_menu_visible(MENU_OVER)) {
+    if (!menu_up) {
         if (g_active) { g_active = false; logger::logf("streamer_hud: off (streamer menu closed)"); }
+        game_hud_hidden(false);
         return false;
     }
 
@@ -1135,9 +1712,13 @@ bool streamer_hud_frame() {
             if (s_logged++ < 3) logger::logf("streamer_hud: asked the server for the native feed (sv_serverid %s)", sid);
         }
         if (g_active) { g_active = false; logger::logf("streamer_hud: off (no fresh feed)"); }
+        game_hud_hidden(false);
         return false;
     }
     if (!g_active) { g_active = true; logger::logf("streamer_hud: on"); }
+    game_hud_hidden(true);             // every frame: cheap compare, re-patches a reloaded cgame
+    scan_fires();
+    scan_util();
 
     // the PAM's own top bar is replaced
     ui_menu_hide(MENU_LEFT);
@@ -1145,9 +1726,20 @@ bool streamer_hud_frame() {
     return true;
 }
 
+// The live broadcast's size (radar, teams, followed player, kill feed, scorebug) against the
+// full-screen moments (round over, replay, TAB, winning screen): `cod1x_streamer_scale`,
+// 0.5 - 1.25, 0.8 by default (enzo 2026-11-22: "le HUD est trop gros quand la partie se joue").
+float live_scale() {
+    const char* v = g_io->cvar("cod1x_streamer_scale");
+    if (!v || !*v) return 0.8f;
+    const float f = (float)atof(v);
+    return f >= 0.5f && f <= 1.25f ? f : 0.8f;
+}
+
 void streamer_hud_draw(float vw, float vh) {
     S = vh / 1080.0f;
     if (S < 0.55f) S = 0.55f;
+    const float base = S, live = std::max(0.45f, base * live_scale());
     const float k = g_io->stretch ? g_io->stretch(vw, vh) : 1.0f;
     const bool squeeze = k > 1.02f && k < 3.0f;
     if (squeeze) {
@@ -1157,9 +1749,43 @@ void streamer_hud_draw(float vw, float vh) {
         ui_clip_xscale(1.0f / k);
         vw *= k;                                  // lay out on the panel's shape
     }
-    const float bottom = draw_topbar(vw);
-    draw_xray(vw, vh);
-    draw_radar(bottom + 12 * S);
+    // TAB: the match table alone (enzo 2026-11-23: the rest of the HUD goes away). Else the map
+    // is over: the winning screen alone; a replay: the letterbox alone; the round is over: the
+    // result over the dimmed picture; else the live broadcast. The scorebug on top.
+    // (the PAM shows the scoreboard to everybody at the intermission: the winning screen wins)
+    const bool tab = !g_feed.mapover && !strcmp(g_io->cvar("ui_streamersystem_tab"), "1");
+    const bool paused = g_feed.pause.kind == 't' || g_feed.pause.kind == 'h';
+    if (tab) {
+        // nothing but the table (draw_overview below)
+    } else if (g_feed.mapover) {
+        draw_winner(vw, vh);
+    } else if (paused) {
+        draw_pause(vw, vh);                       // timeout / half-time: its own screen
+    } else if (g_feed.replay) {
+        draw_replay(vw, vh);
+    } else {
+        if (!g_feed.res.valid) {
+            S = live;
+            draw_xray(vw, vh);
+            draw_mates(vw, vh);
+            draw_radar(24 * S);
+            draw_killfeed(vw, vh);
+            draw_columns(vw, vh);
+            if (g_feed.cam >= 0) draw_followed(vw, vh);
+            else draw_free_camera(vw, vh);
+            draw_hitmarker(vw, vh);
+        } else {
+            S = base;
+            draw_hitmarker(vw, vh);               // the round's last kill, under the result's dim
+            draw_result(vw, vh);
+        }
+        S = live;                                 // the same scorebug live and between rounds
+        const float sb = draw_scorebug(vw);
+        if (g_feed.pause.kind == 'r') draw_readyup_banner(vw, sb);
+        S = base;
+        draw_intro(vw, vh);
+    }
+    if (tab) draw_overview(vw, vh);
     if (squeeze) {
         glMatrixMode(GL_MODELVIEW);
         glPopMatrix();
