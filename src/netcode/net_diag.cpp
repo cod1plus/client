@@ -3,6 +3,7 @@
 #include "core/iat.h"
 #include "core/logger.h"
 #include "performance/frame_limiter.h"
+#include "performance/feel_diag.h"
 
 #include <windows.h>
 #include <cstdio>
@@ -175,7 +176,7 @@ volatile long g_rx_total = 0;   // packets from the game server since the start 
 int WINAPI hk_recvfrom(UINT_PTR s, char* buf, int len, int flags, void* from, int* fromlen) {
     const int r = g_orig_recvfrom(s, buf, len, flags, from, fromlen);
     if (r > 0 && g_peer && addr_key(from, fromlen ? *fromlen : 0) == g_peer)
-        { on_packet(g_rx, g_tx, r, now_qpc()); InterlockedIncrement(&g_rx_total); }
+        { const LONGLONG t = now_qpc(); on_packet(g_rx, g_tx, r, t); InterlockedIncrement(&g_rx_total); feel_diag_rx(t); }
     return r;
 }
 

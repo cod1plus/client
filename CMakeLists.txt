@@ -68,6 +68,7 @@ set(COD1RELOADED_SOURCES
     src/performance/zone_vis.cpp
     src/performance/smodel_path.cpp
     src/performance/stall_trace.cpp
+    src/performance/feel_diag.cpp
     src/performance/gpu_sync.cpp
     src/core/session_report.cpp
     src/core/hook_prof.cpp

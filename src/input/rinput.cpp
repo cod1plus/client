@@ -15,6 +15,7 @@
 #include "netcode/protocol_patch.h"   // CODMP_CVAR_GET_VA, CODMP_CVAR_COUNT_VA
 #include "netcode/competitive.h"      // CODMP_CVAR_SET_VA
 #include "features/settings_menu.h"   // CODMP_CVAR_FINDVAR_VA
+#include "performance/feel_diag.h"
 
 #include <cstdio>
 #include <cstring>
@@ -134,6 +135,7 @@ void on_wm_input(LPARAM lParam) {
     }
     g_msg_total++;
     LeaveCriticalSection(&g_lock);
+    if (raw.data.mouse.lLastX || raw.data.mouse.lLastY) feel_diag_mouse_msg();
 }
 
 LRESULT CALLBACK rin_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -272,11 +274,17 @@ BOOL WINAPI hk_GetCursorPos(LPPOINT p) {
         p->y = *g_center_y;
         return TRUE;
     }
-    if (InterlockedCompareExchange(&g_active, 0, 0) != 1 || !p)
-        return g_real_GetCursorPos ? g_real_GetCursorPos(p) : FALSE;
+    if (InterlockedCompareExchange(&g_active, 0, 0) != 1 || !p) {
+        const BOOL r = g_real_GetCursorPos ? g_real_GetCursorPos(p) : FALSE;
+        // the engine re-centres the cursor after each read: off centre = it moved this frame
+        if (r && p && *g_center_x > 0 && *g_center_y > 0)
+            feel_diag_mouse_take(p->x != *g_center_x || p->y != *g_center_y);
+        return r;
+    }
 
     long dx = 0, dy = 0;
     take_delta(&dx, &dy);
+    feel_diag_mouse_take(dx != 0 || dy != 0);
     // Add exactly what the caller is about to subtract, so the centre's own value is
     // irrelevant and the caller ends up with the raw counts.
     p->x = *g_center_x + dx;

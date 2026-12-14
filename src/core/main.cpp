@@ -56,6 +56,7 @@
 #include "ui/gl_overlay.h"
 #include "ui/menu_hooks.h"
 #include "ui/ui_menu_limit.h"
+#include "performance/feel_diag.h"
 #include "features/engine_2d.h"
 #include "features/discord_rpc.h"
 #include "features/settings_menu.h"
@@ -110,6 +111,8 @@ bool apply_cgame_patches(HMODULE cgame, bool fresh) {
 #endif
     // weapons on the ground: no walk-over pickup predicted (cod1x_use_pickup), on every cgame load
     patches::use_pickup_install(cgame);
+    // prediction corrections counted for the bilan's 'jeu' line and cod1x_mark, on every cgame load
+    patches::feel_diag_install_cgame(cgame);
 
     const bool ok = patches::apply_to_cgame(cgame);
     logger::logf("  [%s] cgame patches applied (lean=%d)", ok ? "OK" : "RETRY",
@@ -160,6 +163,7 @@ DWORD WINAPI patch_watcher_thread(LPVOID) {
             patches::use_pickup_tick();          // cod1x_use_pickup
             patches::ini_lock_tick();            // r_fullscreen read-only, r_displayRefresh at max
             patches::net_diag_tick();            // a network silence still open gets its line
+            patches::feel_diag_tick();           // cod1x_mark: the last 2 s in the log
         }
         patches::widescreen_update_stretch();    // drive the stretched-mode vfov ratio (live)
         patches::overlay_tick();                 // SwapBuffers hook still running? (diagnostic)

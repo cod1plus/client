@@ -5,6 +5,7 @@
 #include "performance/frame_limiter.h"
 #include "performance/gpu_sync.h"
 #include "performance/pacing_stats.h"
+#include "performance/feel_diag.h"
 #include "performance/smodel_fast.h"
 #include "netcode/net_diag.h"
 #include "video/mode_guard.h"
@@ -85,6 +86,8 @@ void report(const char* tag, DWORD now) {
                      "affichage %.3f ms +-%.3f (p99 %.2f, max %.1f, +25%% %ld)",
                      tag, pf.mean_ms, pf.sd_ms, pf.p99_ms, pf.max_ms, pf.over,
                      pp.mean_ms, pp.sd_ms, pp.p99_ms, pp.max_ms, pp.over);
+    // what the player feels (feel_diag.h): corrections, packet intervals, mouse, the screen
+    feel_diag_report(tag, fps, hz, exclusive, true);
     // the scene list's overflow (smodel_fast.h): the engine's per-model sqrt scan, or ours
     char scene[200];
     smodel_fast_report(scene, sizeof(scene), true);
