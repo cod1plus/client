@@ -289,8 +289,8 @@ void finish() {
 }
 
 // ---------------------------------------------------------------- mode 4: a demo, with and without the wall test
-// Every 8 s of the demo the time is held (cl_freezeDemo): 20 frames measured with cod1x_occlusion 1, 20 with 0,
-// then three pictures, bench_<tag>_sNN_a (1) _b (0) _c (1): what differs in b from both a and c is not movement.
+// Every 8 s of the demo the time is held (cl_freezeDemo): 20 frames measured with cod1x_occlusion 2, 20 with 0,
+// then three pictures, bench_<tag>_sNN_a (2) _b (0) _c (2): what differs in b from both a and c is not movement.
 struct DemoStop { Win on, off; };
 std::vector<DemoStop> g_stops;
 int g_df = 0;                       // frame of the current stop
@@ -303,7 +303,7 @@ void force(const char* n, int v) {
 }
 
 bool demo_step(double work, double raw, double scene, double end, double present, double fence) {   // false = finished
-    if (g_df == 0) { g_stops.push_back(DemoStop()); force("cod1x_occlusion", 1); }
+    if (g_df == 0) { g_stops.push_back(DemoStop()); force("cod1x_occlusion", 2); }
     const int f = g_df++;
     if (f < D_RUN) { force("cl_freezeDemo", 0); force("fixedtime", f < 75 ? 100 : 16); return true; }
     force("cl_freezeDemo", 1);
@@ -319,7 +319,7 @@ bool demo_step(double work, double raw, double scene, double end, double present
         return true;
     }
     const int p = h - 2 * D_HOLD;
-    if (p % D_SHOT == 0) force("cod1x_occlusion", p / D_SHOT != 1);
+    if (p % D_SHOT == 0) force("cod1x_occlusion", p / D_SHOT != 1 ? 2 : 0);
     if (p % D_SHOT == 3) {
         char cmd[80];
         snprintf(cmd, sizeof cmd, "screenshotJPEG %s_s%02u_%c\n", g_tag, (unsigned)g_stops.size(), 'a' + p / D_SHOT);

@@ -97,7 +97,7 @@ struct Slot { const uint8_t *sm, *surf; uint32_t item; };
 std::vector<Slot> g_slots;                       // (static model, surface) -> g_msurf, open addressing
 uint32_t g_slot_mask = 0;
 
-struct Key { const void *world, *cells, *models; int mode; char name[64]; };
+struct Key { const void *world, *cells, *models; char name[64]; };
 Key g_key = {};
 bool g_ready = false;
 int g_last_fc = 0;
@@ -340,17 +340,12 @@ uint32_t slot_hash(const void* a, const void* b) {
     return ((uint32_t)(uintptr_t)a >> 2) * 2654435761u ^ ((uint32_t)(uintptr_t)b >> 2) * 40503u * 65537u;
 }
 
-// the triangles of all the static models at their nearest LOD: what makes a map heavy. Below HEAVY_MAP the wall test costs
-// more (0.25 ms) than it saves, so cod1x_occlusion 1 leaves the map to the engine's own walk; 2 = tested on every map.
-constexpr long HEAVY_MAP = 500000;
-long model_triangles_total(const std::vector<uint8_t*>& sms) {
-    long n = 0;
-    for (const uint8_t* sm : sms) {
-        const uint8_t* info = at<const uint8_t*>(sm, 0x98);
-        const uint8_t* lod = info && at<int>(info, 4) > 0 ? at<const uint8_t*>(info, 0xc) : nullptr;
-        for (int k = 0; lod && k < at<int>(lod, 0); ++k) n += at<uint16_t>(lod + 4 + k * 0x30, 0x10) / 3;
-    }
-    return n;
+// cod1x_occlusion 1 = mp_liberation (and its later versions, mp_liberation_...) only: on the stock maps the wall test costs
+// more (0.2 ms) than it saves. 2 = every map, the switch of the Ctrl+M menu.
+bool map_wanted() {
+    if (g_mode >= 2) return true;
+    const char* n = (const char*)WORLD_BASENAME;
+    return g_mode == 1 && _strnicmp(n, "mp_liberation", 13) == 0 && (n[13] == 0 || n[13] == '_');
 }
 
 void build(const uint8_t* w) {
@@ -376,12 +371,6 @@ void build(const uint8_t* w) {
     auto uniq = [](std::vector<uint8_t*>& v) { std::sort(v.begin(), v.end()); v.erase(std::unique(v.begin(), v.end()), v.end()); };
     uniq(entries);
     uniq(sms);
-    const long heavy = model_triangles_total(sms);
-    if (g_mode == 1 && heavy < HEAVY_MAP) {
-        logger::logf("occlusion: %s - %zu static models, %ld triangles: a light map, left to the engine (cod1x_occlusion 2 tests it anyway)",
-                     (const char*)WORLD_BASENAME, sms.size(), heavy);
-        return;
-    }
     if (const char* path = getenv("COD1X_OCCL_DUMP")) dump(path, entries);
     std::vector<float> t;
     int odd = 0, solid = 0, from_file = 0;
@@ -460,9 +449,9 @@ void build(const uint8_t* w) {
         }
     }
     g_ready = g_buf->occluder_count() >= 32 && !g_world.empty() && worst < 64.0f;
-    logger::logf("occlusion: %s - %zu world surfaces (%d from the map file, %d opaque, %d without readable triangles), %zu wall triangles; %zu static models of %ld triangles, "
+    logger::logf("occlusion: %s - %zu world surfaces (%d from the map file, %d opaque, %d without readable triangles), %zu wall triangles; %zu static models, "
                  "%zu surfaces (%d not readable: always drawn), %zu boxes, %.1f u outside the models' own boxes at worst; %.0f ms (file %.0f, world %.0f, models %.0f) -> %s",
-                 (const char*)WORLD_BASENAME, g_world.size(), from_file, solid, odd, g_buf->occluder_count(), g_models.size(), heavy, g_msurf.size(), unread,
+                 (const char*)WORLD_BASENAME, g_world.size(), from_file, solid, odd, g_buf->occluder_count(), g_models.size(), g_msurf.size(), unread,
                  g_boxes.size(), worst, (double)(now_ticks() - t0) * g_ms, (double)(t1 - t0) * g_ms, (double)(t2 - t1) * g_ms, (double)(now_ticks() - t2) * g_ms, g_ready ? "on" : "off for this map");
 }
 
@@ -508,13 +497,15 @@ void __cdecl walk(void* cell, void* portal, void* frustum, int nplanes, int dlig
     const Walk_t engine = (Walk_t)VA_WALK;
     const uint8_t* w = rd<const uint8_t*>(WORLD_PTR);
     cod1x_occl_live = 0;
-    if (g_mode == 0 || !w || rd<int>(VIEW_ISPORTAL)) { engine(cell, portal, frustum, nplanes, dlights); return; }
     const int fc = rd<int>(FRAMECOUNT);
-    Key k = {};
-    k.world = w; k.cells = at<const void*>(w, 0x124); k.models = first_model(w); k.mode = g_mode;
-    strncpy(k.name, (const char*)WORLD_BASENAME, sizeof k.name - 1);
-    if (memcmp(&k, &g_key, sizeof k) != 0 || fc < g_last_fc) { g_key = k; build(w); }
+    // the renderer restarted or the map changed, even while the test is off: what was built is no longer this map's
+    if (fc < g_last_fc || strncmp(g_key.name, (const char*)WORLD_BASENAME, sizeof g_key.name - 1) != 0) g_key = Key();
     g_last_fc = fc;
+    if (!w || rd<int>(VIEW_ISPORTAL) || !map_wanted()) { engine(cell, portal, frustum, nplanes, dlights); return; }
+    Key k = {};
+    k.world = w; k.cells = at<const void*>(w, 0x124); k.models = first_model(w);
+    strncpy(k.name, (const char*)WORLD_BASENAME, sizeof k.name - 1);
+    if (memcmp(&k, &g_key, sizeof k) != 0) { g_key = k; build(w); }
     if (!g_ready) { engine(cell, portal, frustum, nplanes, dlights); return; }
 
     const long long t0 = now_ticks();
@@ -629,7 +620,7 @@ void occlusion_install() {
 
 void occlusion_frame() {
     if (!g_installed) return;
-    if (!g_cv) g_cv = ((CvarGet_t)CVAR_GET)("cod1x_occlusion", "1", 0);      // not archived: the default can still change
+    if (!g_cv) g_cv = ((CvarGet_t)CVAR_GET)("cod1x_occlusion", "1", 0);      // archived only once the menu sets it
     if (!g_cv) return;
     const int v = at<int>(g_cv, 0x20);
     if (v != g_mode) logger::logf("occlusion: cod1x_occlusion %d", v);

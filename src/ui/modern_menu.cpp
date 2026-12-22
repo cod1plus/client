@@ -1750,6 +1750,18 @@ void modern_menu_draw(float sw, float sh) {
         }
         cy += 36;
         hint(cx, cy, "Precise frame pacing in the mod instead of the engine's busy loop.");
+        cy += 34;
+
+        // cod1x_occlusion: 1 = mp_liberation only (default), 2 = every map; live, no restart
+        section(cx, cy, colw, "HIDDEN SCENERY"); cy += 26;
+        {
+            const bool oa = cv_int("cod1x_occlusion", 1) >= 2;
+            const bool noa = toggle(cx, cy, "Skip scenery behind walls on all maps", oa);
+            if (noa != oa) cmdf("seta cod1x_occlusion %d\n", noa ? 2 : 1);
+            cy += 36;
+            hint(cx, cy, "Off = mp_liberation only (default). On = every map: helps the heavy");
+            hint(cx, cy + 20, "custom ones, light maps can lose a few fps.");
+        }
 
         // ---- right column: HUD + effects + the locked netcode card
         float rx = two_col ? col2x : cx;

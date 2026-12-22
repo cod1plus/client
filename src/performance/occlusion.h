@@ -1,5 +1,5 @@
-// occlusion.h - what the walls hide from the player's eye is not drawn (cod1x_occlusion: 0 off, 1 = on the
-// maps with heavy models only (default), 2 = on every map).
+// occlusion.h - what the walls hide from the player's eye is not drawn (cod1x_occlusion: 0 off, 1 =
+// mp_liberation only (default), 2 = every map - the switch of the Ctrl+M menu).
 //
 // The engine culls a map by its portals and a few occluder volumes; on a map without them (mp_liberation: one big
 // outdoor cell) it draws the whole frustum, walls or not - up to 2000 model surfaces for 130 that can be seen. This
