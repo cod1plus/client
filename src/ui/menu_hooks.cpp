@@ -71,6 +71,8 @@ void set_top(const char* name) {
     }
 }
 
+// The page stays writable: ui_menu_limit (game thread, in LoadLibrary) and menu_hooks (watcher thread) patch ui_mp_x86.dll at
+// the same moment, and the one that put the old protection back made the other's write crash the start of the game.
 // Entry detour: E9 rel32 over the first `len` bytes (the rest become dead code; the
 // trampoline re-emits the stolen instructions itself).
 bool detour(uintptr_t func, const uint8_t* expect, int len, void* hook, const char* tag) {
@@ -87,7 +89,6 @@ bool detour(uintptr_t func, const uint8_t* expect, int len, void* hook, const ch
     DWORD old = 0;
     if (!VirtualProtect((void*)func, len, PAGE_EXECUTE_READWRITE, &old)) return false;
     memcpy((void*)func, patch, 5);
-    VirtualProtect((void*)func, len, old, &old);
     FlushInstructionCache(GetCurrentProcess(), (void*)func, len);
     return true;
 }

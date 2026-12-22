@@ -50,11 +50,12 @@ bool ends_with_ci(const char* s, const char* tail) {
     return true;
 }
 
+// The page stays writable: ui_menu_limit (game thread, in LoadLibrary) and menu_hooks (watcher thread) patch ui_mp_x86.dll at
+// the same moment, and the one that put the old protection back made the other's write crash the start of the game.
 bool write(void* at, const void* bytes, size_t n) {
     DWORD old = 0;
     if (!VirtualProtect(at, n, PAGE_EXECUTE_READWRITE, &old)) return false;
     memcpy(at, bytes, n);
-    VirtualProtect(at, n, old, &old);
     FlushInstructionCache(GetCurrentProcess(), at, n);
     return true;
 }
