@@ -245,7 +245,10 @@ void rinput_disable() {
     g_thread = NULL;
     g_tid    = 0;
     drop_delta();
-    logger::logf("rinput: raw mouse input OFF (back to the system cursor)");
+    EnterCriticalSection(&g_lock);
+    const long msgs = g_msg_total;
+    LeaveCriticalSection(&g_lock);
+    logger::logf("rinput: raw mouse input OFF (back to the system cursor, %ld raw messages so far)", msgs);
 }
 
 // --- the hook ----------------------------------------------------------------------
@@ -445,6 +448,32 @@ void rinput_tick() {
 }
 
 void rinput_ui_capture(bool on) {
+#ifdef COD1RELOADED_NO_RINPUT
+    // No GetCursorPos hook in this build, so nothing hands the menu the engine's mouse
+    // reads, and WM_MOUSEMOVE is useless while the engine re-centres the cursor every
+    // frame: the Ctrl+M cursor never moved (1.6.19 no-rinput report). The raw input
+    // listener runs ONLY while the menu is open, for the menu alone (g_ui_capture routes
+    // every count to it); the engine's own mouse path stays untouched. Skipped when an
+    // external RInput owns raw input: a second registration in the process would take
+    // the device away from it, and with it the cursor is not pinned (WM_MOUSEMOVE works).
+    if (!g_lock_ready) {
+        InitializeCriticalSection(&g_lock);
+        g_lock_ready = true;
+    }
+    InterlockedExchange(&g_ui_capture, on ? 1 : 0);
+    EnterCriticalSection(&g_lock);
+    g_ui_dx = 0; g_ui_dy = 0;
+    LeaveCriticalSection(&g_lock);
+    if (on && !g_thread) {
+        if (FindWindowA("Rinput", NULL) != NULL)
+            logger::logf("rinput: menu cursor - external RInput present, using window messages");
+        else if (rinput_enable())
+            logger::logf("rinput: menu cursor - raw input while the menu is open (no-rinput build)");
+    } else if (!on && g_thread) {
+        rinput_disable();
+    }
+    return;
+#endif
     InterlockedExchange(&g_ui_capture, on ? 1 : 0);
     if (g_lock_ready) {
         EnterCriticalSection(&g_lock);
