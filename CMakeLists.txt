@@ -66,6 +66,8 @@ set(COD1RELOADED_SOURCES
     src/performance/bench.cpp
     src/performance/smodel_lod.cpp
     src/performance/zone_vis.cpp
+    src/performance/occl_core.cpp
+    src/performance/occlusion.cpp
     src/performance/smodel_path.cpp
     src/performance/stall_trace.cpp
     src/performance/feel_diag.cpp
@@ -196,6 +198,10 @@ target_compile_options(mss32 PRIVATE
     -Wall -Wextra -Wno-unused-parameter
     -O2
 )
+
+# SSE2, on a stack the engine aligns to 4 bytes only
+set_source_files_properties(src/performance/occl_core.cpp src/performance/occlusion.cpp PROPERTIES
+    COMPILE_OPTIONS "-msse2;-mfpmath=sse;-mstackrealign")
 
 target_link_options(cod1reloaded PRIVATE
     -static -static-libgcc -static-libstdc++

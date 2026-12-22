@@ -12,7 +12,8 @@
 // the game folder (lines "x y z yaw pitch [settle measure]") - the refdef handed to RE_RenderScene gets the view
 // origin and axis, whatever the player does (team menu, spectator, dead) - each view settled then measured, a line
 // per view and a summary, a CSV next to the log (cod1x_bench_<hhmmss>.csv); 2 = `quit` at the end.
-// 3 = the same + `screenshotJPEG bench_<hhmmss>_vNN` at each view (Main/screenshots), for before/after pictures,
+// 4 = during a demo: every 8 s the time is held, the frame measured and photographed with and without cod1x_occlusion.
+// 3 = the same as 2 + `screenshotJPEG bench_<hhmmss>_vNN` at each view (Main/screenshots), for before/after pictures,
 // menu (UI_REFRESH, 0x418a72) and HUD (cg_draw2D) hidden while it runs.
 #ifndef COD1RELOADED_BENCH_H
 #define COD1RELOADED_BENCH_H

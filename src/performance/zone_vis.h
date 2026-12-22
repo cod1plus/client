@@ -13,7 +13,13 @@
 #ifndef COD1RELOADED_ZONE_VIS_H
 #define COD1RELOADED_ZONE_VIS_H
 
+#include <cstdint>
+#include <vector>
+
 namespace patches {
+
+// a whole file (or its first max_bytes) through the engine's file system, pk3s included; its length, -1 = none
+int engine_file_read(const char* path, std::vector<uint8_t>& out, int max_bytes);
 
 void zone_vis_install();   // DllMain: the jmp at 0x5055b0
 void zone_vis_frame();     // main thread, every frame (bench.cpp): the cvar, a new map -> load its table

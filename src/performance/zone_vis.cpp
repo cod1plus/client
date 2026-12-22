@@ -306,6 +306,10 @@ __attribute__((naked)) void smodel_add_hook() {
 
 }  // namespace
 
+#ifndef ZONE_VIS_TEST
+int engine_file_read(const char* path, std::vector<uint8_t>& out, int max_bytes) { return fs_read(path, out, max_bytes); }
+#endif
+
 void zone_vis_install() {
     if (g_installed) return;
     if ((uintptr_t)GetModuleHandleA(NULL) != 0x400000) return;
